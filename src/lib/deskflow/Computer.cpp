@@ -182,7 +182,7 @@ void Computer::enter(KeyModifierMask toggleMask)
   }
 
   system("/Library/Application\\ Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli --select-profile mac &");
-  std::string restoreCmd = "/opt/homebrew/bin/macism " + lastInput + " &";
+  std::string restoreCmd = "/usr/local/bin/gksdud source " + lastInput + " &";
   LOG_INFO("%s", restoreCmd.c_str());
   system(restoreCmd.c_str());
 }
@@ -220,8 +220,8 @@ bool Computer::leave()
   m_entered = false;
 
   system("/Library/Application\\ Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli --select-profile win &");
-  lastInput = exec("/opt/homebrew/bin/macism");
-  system("/opt/homebrew/bin/macism com.apple.keylayout.ABC &");
+  lastInput = exec("/usr/local/bin/gksdud source");
+  system("/usr/local/bin/gksdud source en &");
 
   return true;
 }
