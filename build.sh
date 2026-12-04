@@ -1,6 +1,6 @@
 #!/bin/sh
 
-QT_VERSION="6.9.1"
+QT_VERSION="6.11.3"
 
 if [ ! -d $QT_VERSION ]; then
   echo "installing QT $QT_VERSION"

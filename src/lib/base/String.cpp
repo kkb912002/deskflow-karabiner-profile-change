@@ -1,7 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
  * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -10,7 +10,8 @@
 
 #include <algorithm>
 #include <cstdarg>
-#include <sstream>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace deskflow::string {
@@ -136,21 +137,6 @@ std::string sprintf(const char *fmt, ...)
   }
 
   return result;
-}
-
-std::string sizeTypeToString(size_t n)
-{
-  std::stringstream ss;
-  ss << n;
-  return ss.str();
-}
-
-size_t stringToSizeType(const std::string &string)
-{
-  std::istringstream iss(string);
-  size_t value;
-  iss >> value;
-  return value;
 }
 
 //

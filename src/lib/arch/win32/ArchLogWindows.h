@@ -1,6 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -22,10 +23,9 @@ public:
   ~ArchLogWindows() override = default;
 
   // IArchLog overrides
-  void openLog(const char *name) override;
+  void openLog(const QString &name) override;
   void closeLog() override;
-  void showLog(bool showIfEmpty) override;
-  void writeLog(LogLevel, const char *) override;
+  void writeLog(LogLevel::Level, const QString &) override;
 
 private:
   HANDLE m_eventLog;

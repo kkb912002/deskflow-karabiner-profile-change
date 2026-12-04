@@ -1,7 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
  * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2005 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -13,6 +13,7 @@
 #include "server/PrimaryClient.h"
 #include "server/Server.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -30,7 +31,7 @@ void InputFilter::Condition::disablePrimary(PrimaryClient *)
   // do nothing
 }
 
-InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, IPlatformScreen::KeyInfo *info)
+InputFilter::KeystrokeCondition::KeystrokeCondition(IEventQueue *events, IPlatformComputer::KeyInfo *info)
     : m_key(info->m_key),
       m_mask(info->m_mask),
       m_events(events)
@@ -72,16 +73,16 @@ InputFilter::FilterStatus InputFilter::KeystrokeCondition::match(const Event &ev
   FilterStatus status;
 
   // check for hotkey events
-  if (EventTypes type = event.getType(); type == EventTypes::PrimaryScreenHotkeyDown) {
+  if (EventTypes type = event.getType(); type == EventTypes::PrimaryComputerHotkeyDown) {
     status = Activate;
-  } else if (type == EventTypes::PrimaryScreenHotkeyUp) {
+  } else if (type == EventTypes::PrimaryComputerHotkeyUp) {
     status = Deactivate;
   } else {
     return NoMatch;
   }
 
   // check if it's our hotkey
-  if (const auto *kinfo = static_cast<IPlatformScreen::HotKeyInfo *>(event.getData()); kinfo->m_id != m_id) {
+  if (const auto *kinfo = static_cast<IPlatformComputer::HotKeyInfo *>(event.getData()); kinfo->m_id != m_id) {
     return NoMatch;
   }
 
@@ -99,12 +100,12 @@ void InputFilter::KeystrokeCondition::disablePrimary(PrimaryClient *primary)
   m_id = 0;
 }
 
-InputFilter::MouseButtonCondition::MouseButtonCondition(IEventQueue *events, IPlatformScreen::ButtonInfo *info)
-    : m_button(info->m_button),
-      m_mask(info->m_mask),
+InputFilter::MouseButtonCondition::MouseButtonCondition(IEventQueue *events, const IPlatformComputer::ButtonInfo &info)
+    : m_button(info.m_button),
+      m_mask(info.m_mask),
       m_events(events)
 {
-  free(info);
+  // do nothing
 }
 
 InputFilter::MouseButtonCondition::MouseButtonCondition(IEventQueue *events, ButtonID button, KeyModifierMask mask)
@@ -148,9 +149,9 @@ InputFilter::FilterStatus InputFilter::MouseButtonCondition::match(const Event &
 
   using enum FilterStatus;
   // check for hotkey events
-  if (EventTypes type = event.getType(); type == EventTypes::PrimaryScreenButtonDown) {
+  if (EventTypes type = event.getType(); type == EventTypes::PrimaryComputerButtonDown) {
     status = Activate;
-  } else if (type == EventTypes::PrimaryScreenButtonUp) {
+  } else if (type == EventTypes::PrimaryComputerButtonUp) {
     status = Deactivate;
   } else {
     return NoMatch;
@@ -158,7 +159,7 @@ InputFilter::FilterStatus InputFilter::MouseButtonCondition::match(const Event &
 
   // check if it's the right button and modifiers.  ignore modifiers
   // that cannot be combined with a mouse button.
-  if (const auto *minfo = static_cast<IPlatformScreen::ButtonInfo *>(event.getData());
+  if (const auto *minfo = static_cast<IPlatformComputer::ButtonInfo *>(event.getData());
       minfo->m_button != m_button || (minfo->m_mask & ~s_ignoreMask) != m_mask) {
     return NoMatch;
   }
@@ -166,28 +167,28 @@ InputFilter::FilterStatus InputFilter::MouseButtonCondition::match(const Event &
   return status;
 }
 
-InputFilter::ScreenConnectedCondition::ScreenConnectedCondition(IEventQueue *events, const std::string &screen)
-    : m_screen(screen),
+InputFilter::ComputerConnectedCondition::ComputerConnectedCondition(IEventQueue *events, const std::string &computer)
+    : m_computer(computer),
       m_events(events)
 {
   // do nothing
 }
 
-InputFilter::Condition *InputFilter::ScreenConnectedCondition::clone() const
+InputFilter::Condition *InputFilter::ComputerConnectedCondition::clone() const
 {
-  return new ScreenConnectedCondition(m_events, m_screen);
+  return new ComputerConnectedCondition(m_events, m_computer);
 }
 
-std::string InputFilter::ScreenConnectedCondition::format() const
+std::string InputFilter::ComputerConnectedCondition::format() const
 {
-  return deskflow::string::sprintf("connect(%s)", m_screen.c_str());
+  return deskflow::string::sprintf("connect(%s)", m_computer.c_str());
 }
 
-InputFilter::FilterStatus InputFilter::ScreenConnectedCondition::match(const Event &event)
+InputFilter::FilterStatus InputFilter::ComputerConnectedCondition::match(const Event &event)
 {
   if (event.getType() == EventTypes::ServerConnected) {
-    const auto *info = static_cast<Server::ScreenConnectedInfo *>(event.getData());
-    if (m_screen == info->m_screen || m_screen.empty()) {
+    const auto *info = static_cast<Server::ComputerConnectedInfo *>(event.getData());
+    if (m_computer == info->m_computer || m_computer.empty()) {
       return FilterStatus::Activate;
     }
   }
@@ -199,44 +200,45 @@ InputFilter::FilterStatus InputFilter::ScreenConnectedCondition::match(const Eve
 // Input Filter Action Classes
 // -----------------------------------------------------------------------------
 
-InputFilter::LockCursorToScreenAction::LockCursorToScreenAction(IEventQueue *events, Mode mode)
+InputFilter::LockCursorToComputerAction::LockCursorToComputerAction(IEventQueue *events, Mode mode)
     : m_mode(mode),
       m_events(events)
 {
   // do nothing
 }
 
-InputFilter::LockCursorToScreenAction::Mode InputFilter::LockCursorToScreenAction::getMode() const
+InputFilter::LockCursorToComputerAction::Mode InputFilter::LockCursorToComputerAction::getMode() const
 {
   return m_mode;
 }
 
-InputFilter::Action *InputFilter::LockCursorToScreenAction::clone() const
+InputFilter::Action *InputFilter::LockCursorToComputerAction::clone() const
 {
-  return new LockCursorToScreenAction(*this);
+  return new LockCursorToComputerAction(*this);
 }
 
-std::string InputFilter::LockCursorToScreenAction::format() const
+std::string InputFilter::LockCursorToComputerAction::format() const
 {
   static const char *s_mode[] = {"off", "on", "toggle"};
 
   return deskflow::string::sprintf("lockCursorToScreen(%s)", s_mode[m_mode]);
 }
 
-void InputFilter::LockCursorToScreenAction::perform(const Event &event)
+void InputFilter::LockCursorToComputerAction::perform(const Event &event)
 {
-  static const Server::LockCursorToScreenInfo::State s_state[] = {
-      Server::LockCursorToScreenInfo::kOff, Server::LockCursorToScreenInfo::kOn, Server::LockCursorToScreenInfo::kToggle
+  static const Server::LockCursorToComputerInfo::State s_state[] = {
+      Server::LockCursorToComputerInfo::kOff, Server::LockCursorToComputerInfo::kOn,
+      Server::LockCursorToComputerInfo::kToggle
   };
 
   // send event
-  Server::LockCursorToScreenInfo *info = Server::LockCursorToScreenInfo::alloc(s_state[m_mode]);
+  auto *info = new Server::LockCursorToComputerInfo(s_state[m_mode]);
   m_events->addEvent(
-      Event(EventTypes::ServerLockCursorToScreen, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
+      Event(EventTypes::ServerLockCursorToComputer, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
   );
 }
 
-InputFilter::RestartServer::RestartServer(IEventQueue *events, Mode mode) : m_mode(mode), m_events(events)
+InputFilter::RestartServer::RestartServer(Mode mode) : m_mode(mode)
 {
   // do nothing
 }
@@ -258,48 +260,48 @@ std::string InputFilter::RestartServer::format() const
   return deskflow::string::sprintf("restartServer(%s)", s_mode[m_mode]);
 }
 
-void InputFilter::RestartServer::perform(const Event &event)
+void InputFilter::RestartServer::perform(const Event &)
 {
   // HACK Super hack we should gracefully exit
   exit(0);
 }
 
-InputFilter::SwitchToScreenAction::SwitchToScreenAction(IEventQueue *events, const std::string &screen)
-    : m_screen(screen),
+InputFilter::SwitchToComputerAction::SwitchToComputerAction(IEventQueue *events, const std::string &computer)
+    : m_computer(computer),
       m_events(events)
 {
   // do nothing
 }
 
-std::string InputFilter::SwitchToScreenAction::getScreen() const
+std::string InputFilter::SwitchToComputerAction::getComputer() const
 {
-  return m_screen;
+  return m_computer;
 }
 
-InputFilter::Action *InputFilter::SwitchToScreenAction::clone() const
+InputFilter::Action *InputFilter::SwitchToComputerAction::clone() const
 {
-  return new SwitchToScreenAction(*this);
+  return new SwitchToComputerAction(*this);
 }
 
-std::string InputFilter::SwitchToScreenAction::format() const
+std::string InputFilter::SwitchToComputerAction::format() const
 {
-  return deskflow::string::sprintf("switchToScreen(%s)", m_screen.c_str());
+  return deskflow::string::sprintf("switchToScreen(%s)", m_computer.c_str());
 }
 
-void InputFilter::SwitchToScreenAction::perform(const Event &event)
+void InputFilter::SwitchToComputerAction::perform(const Event &event)
 {
-  // pick screen name.  if m_screen is empty then use the screen from
+  // pick computer name.  if m_computer is empty then use the computer from
   // event if it has one.
-  std::string screen = m_screen;
-  if (screen.empty() && event.getType() == EventTypes::ServerConnected) {
-    const auto *info = static_cast<Server::ScreenConnectedInfo *>(event.getData());
-    screen = info->m_screen;
+  std::string computer = m_computer;
+  if (computer.empty() && event.getType() == EventTypes::ServerConnected) {
+    const auto *info = static_cast<Server::ComputerConnectedInfo *>(event.getData());
+    computer = info->m_computer;
   }
 
   // send event
-  Server::SwitchToScreenInfo *info = Server::SwitchToScreenInfo::alloc(screen);
+  auto *info = new Server::SwitchToComputerInfo(computer);
   m_events->addEvent(
-      Event(EventTypes::ServerSwitchToScreen, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
+      Event(EventTypes::ServerSwitchToComputer, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
   );
 }
 
@@ -329,9 +331,31 @@ std::string InputFilter::SwitchInDirectionAction::format() const
 
 void InputFilter::SwitchInDirectionAction::perform(const Event &event)
 {
-  Server::SwitchInDirectionInfo *info = Server::SwitchInDirectionInfo::alloc(m_direction);
+  auto *info = new Server::SwitchInDirectionInfo(m_direction);
   m_events->addEvent(
       Event(EventTypes::ServerSwitchInDirection, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
+  );
+}
+
+InputFilter::SwitchToNextComputerAction::SwitchToNextComputerAction(IEventQueue *events) : m_events(events)
+{
+  // do nothing
+}
+
+InputFilter::Action *InputFilter::SwitchToNextComputerAction::clone() const
+{
+  return new SwitchToNextComputerAction(*this);
+}
+
+std::string InputFilter::SwitchToNextComputerAction::format() const
+{
+  return "switchToNextScreen()";
+}
+
+void InputFilter::SwitchToNextComputerAction::perform(const Event &event)
+{
+  m_events->addEvent(
+      Event(EventTypes::ServerToggleComputer, event.getTarget(), nullptr, Event::EventFlags::DeliverImmediately)
   );
 }
 
@@ -343,10 +367,10 @@ InputFilter::KeyboardBroadcastAction::KeyboardBroadcastAction(IEventQueue *event
 }
 
 InputFilter::KeyboardBroadcastAction::KeyboardBroadcastAction(
-    IEventQueue *events, Mode mode, const std::set<std::string> &screens
+    IEventQueue *events, Mode mode, const std::set<std::string> &computers
 )
     : m_mode(mode),
-      m_screens(IKeyState::KeyInfo::join(screens)),
+      m_computers(IKeyState::KeyInfo::join(computers)),
       m_events(events)
 {
   // do nothing
@@ -357,11 +381,11 @@ InputFilter::KeyboardBroadcastAction::Mode InputFilter::KeyboardBroadcastAction:
   return m_mode;
 }
 
-std::set<std::string> InputFilter::KeyboardBroadcastAction::getScreens() const
+std::set<std::string> InputFilter::KeyboardBroadcastAction::getComputers() const
 {
-  std::set<std::string> screens;
-  IKeyState::KeyInfo::split(m_screens.c_str(), screens);
-  return screens;
+  std::set<std::string> computers;
+  IKeyState::KeyInfo::split(m_computers.c_str(), computers);
+  return computers;
 }
 
 InputFilter::Action *InputFilter::KeyboardBroadcastAction::clone() const
@@ -374,12 +398,12 @@ std::string InputFilter::KeyboardBroadcastAction::format() const
   static const char *s_mode[] = {"off", "on", "toggle"};
   static const char *s_name = "keyboardBroadcast";
 
-  if (m_screens.empty() || m_screens[0] == '*') {
+  if (m_computers.empty() || m_computers[0] == '*') {
     return deskflow::string::sprintf("%s(%s)", s_name, s_mode[m_mode]);
   } else {
     return deskflow::string::sprintf(
-        "%s(%s,%.*s)", s_name, s_mode[m_mode], static_cast<int>(m_screens.size() >= 2 ? m_screens.size() - 2 : 0),
-        m_screens.c_str() + 1
+        "%s(%s,%.*s)", s_name, s_mode[m_mode], static_cast<int>(m_computers.size() >= 2 ? m_computers.size() - 2 : 0),
+        m_computers.c_str() + 1
     );
   }
 }
@@ -391,13 +415,13 @@ void InputFilter::KeyboardBroadcastAction::perform(const Event &event)
   };
 
   // send event
-  Server::KeyboardBroadcastInfo *info = Server::KeyboardBroadcastInfo::alloc(s_state[m_mode], m_screens);
+  auto *info = new Server::KeyboardBroadcastInfo(s_state[m_mode], m_computers);
   m_events->addEvent(
       Event(EventTypes::ServerKeyboardBroadcast, event.getTarget(), info, Event::EventFlags::DeliverImmediately)
   );
 }
 
-InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, IPlatformScreen::KeyInfo *info, bool press)
+InputFilter::KeystrokeAction::KeystrokeAction(IEventQueue *events, IPlatformComputer::KeyInfo *info, bool press)
     : m_keyInfo(info),
       m_press(press),
       m_events(events)
@@ -410,13 +434,13 @@ InputFilter::KeystrokeAction::~KeystrokeAction()
   free(m_keyInfo);
 }
 
-void InputFilter::KeystrokeAction::adoptInfo(IPlatformScreen::KeyInfo *info)
+void InputFilter::KeystrokeAction::adoptInfo(IPlatformComputer::KeyInfo *info)
 {
   free(m_keyInfo);
   m_keyInfo = info;
 }
 
-const IPlatformScreen::KeyInfo *InputFilter::KeystrokeAction::getInfo() const
+const IPlatformComputer::KeyInfo *InputFilter::KeystrokeAction::getInfo() const
 {
   return m_keyInfo;
 }
@@ -436,18 +460,18 @@ std::string InputFilter::KeystrokeAction::format() const
 {
   const char *type = formatName();
 
-  if (m_keyInfo->m_screens[0] == '\0') {
+  if (m_keyInfo->m_computers[0] == '\0') {
     return deskflow::string::sprintf(
         "%s(%s)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str()
     );
-  } else if (m_keyInfo->m_screens[0] == '*') {
+  } else if (m_keyInfo->m_computers[0] == '*') {
     return deskflow::string::sprintf(
         "%s(%s,*)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str()
     );
   } else {
     return deskflow::string::sprintf(
-        "%s(%s,%.*s)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str(),
-        strnlen(m_keyInfo->m_screens + 1, SIZE_MAX) - 1, m_keyInfo->m_screens + 1
+        "%s(%s,%s)", type, deskflow::KeyMap::formatKey(m_keyInfo->m_key, m_keyInfo->m_mask).c_str(),
+        m_keyInfo->m_computers.c_str()
     );
   }
 }
@@ -459,9 +483,9 @@ void InputFilter::KeystrokeAction::perform(const Event &event)
 
   EventTypes type = m_press ? KeyStateKeyDown : KeyStateKeyUp;
 
-  m_events->addEvent(Event(PrimaryScreenFakeInputBegin, event.getTarget(), nullptr, Flags::DeliverImmediately));
+  m_events->addEvent(Event(PrimaryComputerFakeInputBegin, event.getTarget(), nullptr, Flags::DeliverImmediately));
   m_events->addEvent(Event(type, event.getTarget(), m_keyInfo, Flags::DeliverImmediately | Flags::DontFreeData));
-  m_events->addEvent(Event(PrimaryScreenFakeInputEnd, event.getTarget(), nullptr, Flags::DeliverImmediately));
+  m_events->addEvent(Event(PrimaryComputerFakeInputEnd, event.getTarget(), nullptr, Flags::DeliverImmediately));
 }
 
 const char *InputFilter::KeystrokeAction::formatName() const
@@ -469,7 +493,9 @@ const char *InputFilter::KeystrokeAction::formatName() const
   return (m_press ? "keyDown" : "keyUp");
 }
 
-InputFilter::MouseButtonAction::MouseButtonAction(IEventQueue *events, IPlatformScreen::ButtonInfo *info, bool press)
+InputFilter::MouseButtonAction::MouseButtonAction(
+    IEventQueue *events, const IPlatformComputer::ButtonInfo &info, bool press
+)
     : m_buttonInfo(info),
       m_press(press),
       m_events(events)
@@ -477,12 +503,7 @@ InputFilter::MouseButtonAction::MouseButtonAction(IEventQueue *events, IPlatform
   // do nothing
 }
 
-InputFilter::MouseButtonAction::~MouseButtonAction()
-{
-  free(m_buttonInfo);
-}
-
-const IPlatformScreen::ButtonInfo *InputFilter::MouseButtonAction::getInfo() const
+const IPlatformComputer::ButtonInfo &InputFilter::MouseButtonAction::getInfo() const
 {
   return m_buttonInfo;
 }
@@ -494,16 +515,15 @@ bool InputFilter::MouseButtonAction::isOnPress() const
 
 InputFilter::Action *InputFilter::MouseButtonAction::clone() const
 {
-  IPlatformScreen::ButtonInfo *info = IPrimaryScreen::ButtonInfo::alloc(*m_buttonInfo);
-  return new MouseButtonAction(m_events, info, m_press);
+  return new MouseButtonAction(m_events, m_buttonInfo, m_press);
 }
 
 std::string InputFilter::MouseButtonAction::format() const
 {
   const char *type = formatName();
 
-  std::string key = deskflow::KeyMap::formatKey(kKeyNone, m_buttonInfo->m_mask);
-  return deskflow::string::sprintf("%s(%s%s%d)", type, key.c_str(), key.empty() ? "" : "+", m_buttonInfo->m_button);
+  std::string key = deskflow::KeyMap::formatKey(kKeyNone, m_buttonInfo.m_mask);
+  return deskflow::string::sprintf("%s(%s%s%d)", type, key.c_str(), key.empty() ? "" : "+", m_buttonInfo.m_button);
 }
 
 void InputFilter::MouseButtonAction::perform(const Event &event)
@@ -511,17 +531,17 @@ void InputFilter::MouseButtonAction::perform(const Event &event)
 {
   // send modifiers
   using enum EventTypes;
-  IPlatformScreen::KeyInfo *modifierInfo = nullptr;
-  if (m_buttonInfo->m_mask != 0) {
+  IPlatformComputer::KeyInfo *modifierInfo = nullptr;
+  if (m_buttonInfo.m_mask != 0) {
     KeyID key = m_press ? kKeySetModifiers : kKeyClearModifiers;
-    modifierInfo = IKeyState::KeyInfo::alloc(key, m_buttonInfo->m_mask, 0, 1);
+    modifierInfo = IKeyState::KeyInfo::alloc(key, m_buttonInfo.m_mask, 0, 1);
     m_events->addEvent(Event(KeyStateKeyDown, event.getTarget(), modifierInfo, Event::EventFlags::DeliverImmediately));
   }
 
   // send button
-  EventTypes type = m_press ? PrimaryScreenButtonDown : PrimaryScreenButtonUp;
+  EventTypes type = m_press ? PrimaryComputerButtonDown : PrimaryComputerButtonUp;
   m_events->addEvent(Event(
-      type, event.getTarget(), m_buttonInfo, Event::EventFlags::DeliverImmediately | Event::EventFlags::DontFreeData
+      type, event.getTarget(), &m_buttonInfo, Event::EventFlags::DeliverImmediately | Event::EventFlags::DontFreeData
   ));
 }
 
@@ -658,18 +678,18 @@ bool InputFilter::Rule::handleEvent(const Event &event)
 
   case Activate:
     actions = &m_activateActions;
-    LOG((CLOG_DEBUG1 "activate actions"));
+    LOG_VERBOSE("activate actions");
     break;
 
   case Deactivate:
     actions = &m_deactivateActions;
-    LOG((CLOG_DEBUG1 "deactivate actions"));
+    LOG_VERBOSE("deactivate actions");
     break;
   }
 
   // perform actions
   for (auto action : *actions) {
-    LOG((CLOG_DEBUG1 "hotkey: %s", action->format().c_str()));
+    LOG_VERBOSE("hotkey: %s", action->format().c_str());
     action->perform(event);
   }
 
@@ -772,14 +792,6 @@ void InputFilter::addFilterRule(const Rule &rule)
   }
 }
 
-void InputFilter::removeFilterRule(uint32_t index)
-{
-  if (m_primaryClient != nullptr) {
-    m_ruleList[index].disable(m_primaryClient);
-  }
-  m_ruleList.erase(m_ruleList.begin() + index);
-}
-
 InputFilter::Rule &InputFilter::getRule(uint32_t index)
 {
   return m_ruleList[index];
@@ -800,10 +812,10 @@ void InputFilter::setPrimaryClient(PrimaryClient *client)
     m_events->removeHandler(KeyStateKeyDown, m_primaryClient->getEventTarget());
     m_events->removeHandler(KeyStateKeyUp, m_primaryClient->getEventTarget());
     m_events->removeHandler(KeyStateKeyRepeat, m_primaryClient->getEventTarget());
-    m_events->removeHandler(PrimaryScreenButtonDown, m_primaryClient->getEventTarget());
-    m_events->removeHandler(PrimaryScreenButtonUp, m_primaryClient->getEventTarget());
-    m_events->removeHandler(PrimaryScreenHotkeyDown, m_primaryClient->getEventTarget());
-    m_events->removeHandler(PrimaryScreenHotkeyUp, m_primaryClient->getEventTarget());
+    m_events->removeHandler(PrimaryComputerButtonDown, m_primaryClient->getEventTarget());
+    m_events->removeHandler(PrimaryComputerButtonUp, m_primaryClient->getEventTarget());
+    m_events->removeHandler(PrimaryComputerHotkeyDown, m_primaryClient->getEventTarget());
+    m_events->removeHandler(PrimaryComputerHotkeyUp, m_primaryClient->getEventTarget());
     m_events->removeHandler(ServerConnected, m_primaryClient->getEventTarget());
   }
 
@@ -815,16 +827,16 @@ void InputFilter::setPrimaryClient(PrimaryClient *client)
     m_events->addHandler(KeyStateKeyRepeat, m_primaryClient->getEventTarget(), [this](const auto &e) {
       handleEvent(e);
     });
-    m_events->addHandler(PrimaryScreenButtonDown, m_primaryClient->getEventTarget(), [this](const auto &e) {
+    m_events->addHandler(PrimaryComputerButtonDown, m_primaryClient->getEventTarget(), [this](const auto &e) {
       handleEvent(e);
     });
-    m_events->addHandler(PrimaryScreenButtonUp, m_primaryClient->getEventTarget(), [this](const auto &e) {
+    m_events->addHandler(PrimaryComputerButtonUp, m_primaryClient->getEventTarget(), [this](const auto &e) {
       handleEvent(e);
     });
-    m_events->addHandler(PrimaryScreenHotkeyDown, m_primaryClient->getEventTarget(), [this](const auto &e) {
+    m_events->addHandler(PrimaryComputerHotkeyDown, m_primaryClient->getEventTarget(), [this](const auto &e) {
       handleEvent(e);
     });
-    m_events->addHandler(PrimaryScreenHotkeyUp, m_primaryClient->getEventTarget(), [this](const auto &e) {
+    m_events->addHandler(PrimaryComputerHotkeyUp, m_primaryClient->getEventTarget(), [this](const auto &e) {
       handleEvent(e);
     });
     m_events->addHandler(ServerConnected, m_primaryClient->getEventTarget(), [this](const auto &e) { handleEvent(e); });
@@ -868,14 +880,9 @@ bool InputFilter::operator==(const InputFilter &x) const
   for (auto i = x.m_ruleList.begin(); i != x.m_ruleList.end(); ++i) {
     bList.push_back(i->format());
   }
-  std::partial_sort(aList.begin(), aList.end(), aList.end());
-  std::partial_sort(bList.begin(), bList.end(), bList.end());
+  std::ranges::partial_sort(aList, aList.end());
+  std::ranges::partial_sort(bList, bList.end());
   return (aList == bList);
-}
-
-bool InputFilter::operator!=(const InputFilter &x) const
-{
-  return !operator==(x);
 }
 
 void InputFilter::handleEvent(const Event &event)
@@ -895,5 +902,5 @@ void InputFilter::handleEvent(const Event &event)
   }
 
   // not handled so pass through
-  m_events->addEvent(myEvent);
+  m_events->addEvent(std::move(myEvent));
 }

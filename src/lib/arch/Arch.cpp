@@ -1,6 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -9,7 +10,7 @@
 
 #include <thread>
 
-#if SYSAPI_WIN32
+#if defined(Q_OS_WIN)
 #include "arch/win32/ArchMiscWindows.h"
 #endif
 
@@ -25,18 +26,13 @@ Arch::Arch()
   s_instance = this;
 }
 
-Arch::Arch(Arch *arch)
-{
-  s_instance = arch;
-}
-
+#if defined(Q_OS_WIN)
 void Arch::init()
 {
   ARCH_NETWORK::init();
-#if SYSAPI_WIN32
   ArchMiscWindows::init();
-#endif
 }
+#endif
 
 Arch *Arch::getInstance()
 {
@@ -57,5 +53,5 @@ double Arch::time()
 {
   auto sinceEpoch = std::chrono::steady_clock::now().time_since_epoch();
   auto uSecSinceEpoch = std::chrono::duration_cast<std::chrono::microseconds>(sinceEpoch).count();
-  return double(uSecSinceEpoch / 1000000);
+  return uSecSinceEpoch / 1000000.0;
 }

@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2012 Nick Bolton
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -9,9 +9,10 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
-#include <string>
 
-void MSWindowsDebugOutputter::open(const char *title)
+#include <QString>
+
+void MSWindowsDebugOutputter::open(const QString &title)
 {
   // do nothing
 }
@@ -21,14 +22,10 @@ void MSWindowsDebugOutputter::close()
   // do nothing
 }
 
-void MSWindowsDebugOutputter::show(bool showIfEmpty)
+bool MSWindowsDebugOutputter::write(LogLevel::Level level, const QString &msg)
 {
-  // do nothing
-}
-
-bool MSWindowsDebugOutputter::write(LogLevel level, const char *msg)
-{
-  OutputDebugString((std::string(msg) + "\n").c_str());
+  std::wstring out = msg.toStdWString() + L"\n";
+  OutputDebugString(out.c_str());
   return true;
 }
 

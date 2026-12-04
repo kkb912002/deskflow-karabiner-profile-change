@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2025 Deskflow Developers
+# SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 # SPDX-License-Identifier: MIT
 
 if(WIN32)
@@ -6,9 +6,9 @@ if(WIN32)
 endif()
 
 create_test(
-  NAME ArchStringTests
+  NAME ArchTests
   DEPENDS arch
   LIBS base ${extra_libs}
-  SOURCE ArchStringTests.cpp
+  SOURCE ArchTests.cpp
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/arch"
 )

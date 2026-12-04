@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -8,7 +8,7 @@
 #pragma once
 
 #include "deskflow/ClipboardTypes.h"
-#include "deskflow/IScreen.h"
+#include "deskflow/IComputer.h"
 #include "deskflow/KeyTypes.h"
 #include "deskflow/MouseTypes.h"
 #include "deskflow/OptionTypes.h"
@@ -20,26 +20,26 @@
 This interface defines the methods necessary for the server to
 communicate with a client.
 */
-class IClient : public IScreen
+class IClient : public IComputer
 {
 public:
   //! @name manipulators
   //@{
 
-  //! Enter screen
+  //! Enter computer
   /*!
-  Enter the screen.  The cursor should be warped to \p xAbs,yAbs.
+  Enter the computer.  The cursor should be warped to \p xAbs,yAbs.
   \p mask is the expected toggle button state and the client should
   update its state to match.  \p forScreensaver is true iff the
-  screen is being entered because the screen saver is starting.
+  computer is being entered because the screen saver is starting.
   Subsequent clipboard events should report \p seqNum.
   */
   virtual void enter(int32_t xAbs, int32_t yAbs, uint32_t seqNum, KeyModifierMask mask, bool forScreensaver) = 0;
 
-  //! Leave screen
+  //! Leave computer
   /*!
-  Leave the screen.  Return false iff the user may not leave the
-  client's screen (because, for example, a button is down).
+  Leave the computer.  Return false iff the user may not leave the
+  client's computer (because, for example, a button is down).
   */
   virtual bool leave() = 0;
 
@@ -107,7 +107,7 @@ public:
   //! Notify of mouse motion
   /*!
   Synthesize mouse events to generate mouse motion to the absolute
-  screen position \c xAbs,yAbs.
+  computer position \c xAbs,yAbs.
   */
   virtual void mouseMove(int32_t xAbs, int32_t yAbs) = 0;
 
@@ -154,10 +154,4 @@ public:
   virtual std::string getName() const = 0;
 
   //@}
-
-  // IScreen overrides
-  void *getEventTarget() const override = 0;
-  bool getClipboard(ClipboardID id, IClipboard *) const override = 0;
-  void getShape(int32_t &x, int32_t &y, int32_t &width, int32_t &height) const override = 0;
-  void getCursorPos(int32_t &x, int32_t &y) const override = 0;
 };

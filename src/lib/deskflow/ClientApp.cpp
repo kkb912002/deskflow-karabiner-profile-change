@@ -1,230 +1,158 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
- * SPDX-FileCopyrightText: (C) 2012 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2025 - 2026 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
 #include "deskflow/ClientApp.h"
 
-#include "arch/Arch.h"
 #include "base/Event.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
 #include "client/Client.h"
-#include "common/Constants.h"
-#include "deskflow/ArgParser.h"
-#include "deskflow/ClientArgs.h"
-#include "deskflow/ProtocolTypes.h"
-#include "deskflow/Screen.h"
-#include "deskflow/XScreen.h"
+#include "common/ExitCodes.h"
+#include "common/PlatformInfo.h"
+#include "common/Settings.h"
+#include "deskflow/Computer.h"
+#include "deskflow/DisplayException.h"
+#include "deskflow/ipc/CoreIpc.h"
 #include "net/NetworkAddress.h"
+#include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
 #include "net/TCPSocketFactory.h"
-#include "net/XSocket.h"
-#include "platform/Wayland.h"
 
-#if SYSAPI_WIN32
-#include "arch/win32/ArchMiscWindows.h"
+#if defined(Q_OS_WIN)
+#include "platform/MSWindowsComputer.h"
 #endif
 
-#if WINAPI_MSWINDOWS
-#include "platform/MSWindowsScreen.h"
-#endif
-
-#include <QFileInfo> // Must include before XWindowsScreen to avoid conflicts with xlib.h
+#include <QFileInfo> // Must include before XWindowsComputer to avoid conflicts with xlib.h
 
 #if WINAPI_XWINDOWS
-#include "platform/XWindowsScreen.h"
+#include "platform/XWindowsComputer.h"
 #endif
 
 #if WINAPI_LIBEI
-#include "platform/EiScreen.h"
+#include "platform/EiComputer.h"
 #endif
 
-#if WINAPI_CARBON
-#include "base/TMethodJob.h"
-#include "mt/Thread.h"
-#include "platform/OSXCocoaApp.h"
-#include "platform/OSXScreen.h"
-#endif
-
-#if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
-#include "platform/Wayland.h"
+#if defined(Q_OS_MACOS)
+#include "platform/OSXComputer.h"
 #endif
 
 #include <memory>
-#include <sstream>
-#include <stdio.h>
 
-constexpr static auto s_retryTime = 1.0;
-
-ClientApp::ClientApp(IEventQueue *events) : App(events, new deskflow::ClientArgs())
+ClientApp::ClientApp(IEventQueue *events, const QString &processName) : App(events, processName)
 {
   // do nothing
 }
 
-void ClientApp::parseArgs(int argc, const char *const *argv)
+void ClientApp::parseArgs()
 {
-  ArgParser argParser(this);
-  bool result = argParser.parseClientArgs(args(), argc, argv);
+  // save server addresses (comma-separated list supported)
+  if (const auto addressList = Settings::value(Settings::Client::RemoteHost).toString(); !addressList.isEmpty()) {
+    const int port = Settings::value(Settings::Core::Port).toInt();
+    const QStringList addresses = addressList.split(',', Qt::SkipEmptyParts);
 
-  if (!result || args().m_shouldExitOk || args().m_shouldExitFail) {
-    if (args().m_shouldExitOk) {
-      m_bye(s_exitSuccess);
-    } else {
-      m_bye(s_exitArgs);
-    }
-  } else {
-    // save server address
-    if (!args().m_serverAddress.empty()) {
+    for (const QString &addr : addresses) {
+      const QString trimmedAddr = addr.trimmed();
+      if (trimmedAddr.isEmpty()) {
+        continue;
+      }
+
       try {
-        *m_serverAddress = NetworkAddress(args().m_serverAddress, kDefaultPort);
-        m_serverAddress->resolve();
-      } catch (XSocketAddress &e) {
+        NetworkAddress netAddr(trimmedAddr.toStdString(), port);
+        netAddr.resolve();
+        m_serverAddresses.append(netAddr);
+        LOG_DEBUG("added server address: %s", qPrintable(trimmedAddr));
+      } catch (SocketAddressException &e) {
         // allow an address that we can't look up if we're restartable.
         // we'll try to resolve the address each time we connect to the
-        // server.  a bad port will never get better.  patch by Brent
-        // Priddy.
-        if (!args().m_restartable || e.getError() == XSocketAddress::SocketError::BadPort) {
-          LOG((CLOG_CRIT "%s: %s" BYE, args().m_pname, e.what(), args().m_pname));
-          m_bye(s_exitFailed);
+        // server.  a bad port will never get better.
+        if (e.getError() == SocketAddressException::SocketError::BadPort) {
+          LOG_CRIT("%s: %s" BYE, qPrintable(processName()), e.what(), qPrintable(processName()));
+          bye(s_exitFailed);
+        } else {
+          // Still add it - we'll try to resolve later
+          NetworkAddress netAddr(trimmedAddr.toStdString(), port);
+          m_serverAddresses.append(netAddr);
+          LOG_WARN("could not resolve address '%s': %s (will retry later)", qPrintable(trimmedAddr), e.what());
         }
       }
     }
+
+    if (m_serverAddresses.isEmpty()) {
+      LOG_CRIT("%s: no valid server addresses specified" BYE, qPrintable(processName()), qPrintable(processName()));
+      bye(s_exitFailed);
+    }
+
+    LOG_INFO("configured %zu server address(es)", static_cast<size_t>(m_serverAddresses.size()));
   }
-}
-
-void ClientApp::help()
-{
-  std::stringstream help;
-  help << "Usage: " << args().m_pname << " [--address <address>]"
-       << " [--yscroll <delta>]"
-       << " [--sync-language]"
-       << " [--invert-scroll]"
-#ifdef WINAPI_XWINDOWS
-       << " [--display <display>]"
-#endif
-       << s_helpSysArgs << s_helpCommonArgs << " <server-address>"
-       << "\n\n"
-       << "Connect to a " << kAppName << " mouse/keyboard sharing server.\n"
-       << "\n"
-       << "  -a, --address <address>  local network interface address.\n"
-       << s_helpGeneralArgs << s_helpSysInfo << "      --yscroll <delta>    defines the vertical scrolling delta,\n"
-       << "                             which is 120 by default.\n"
-       << "      --sync-language      enable language synchronization.\n"
-       << "      --invert-scroll      invert scroll direction on this\n"
-       << "                             computer.\n"
-#if WINAPI_XWINDOWS
-       << "      --display <display>  when in X mode, connect to the X server\n"
-       << "                             at <display>.\n"
-#endif
-       << s_helpVersionArgs << "\n"
-       << "* marks defaults.\n"
-
-       << s_helpNoWayland
-
-       << "\n"
-       << "The server address is of the form: [<hostname>][:<port>].\n"
-       << "The hostname must be the address or hostname of the server.\n"
-       << "The port overrides the default port, " << kDefaultPort << ".\n";
-
-  LOG((CLOG_PRINT "%s", help.str().c_str()));
 }
 
 const char *ClientApp::daemonName() const
 {
-#if SYSAPI_WIN32
-  return "Deskflow Client";
-#elif SYSAPI_UNIX
+  if (deskflow::platform::isWindows())
+    return "Deskflow Client";
   return "deskflow-client";
-#endif
 }
 
-const char *ClientApp::daemonInfo() const
+deskflow::Computer *ClientApp::createComputer()
 {
-#if SYSAPI_WIN32
-  return "Allows another computer to share it's keyboard and mouse with this "
-         "computer.";
-#elif SYSAPI_UNIX
-  return "";
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+  const auto languageSync = Settings::value(Settings::Client::LanguageSync).toBool();
+  LOG_INFO("keyboard language sync is %s", languageSync ? "enabled" : "disabled");
 #endif
-}
 
-deskflow::Screen *ClientApp::createScreen()
-{
-#if WINAPI_MSWINDOWS
-  return new deskflow::Screen(
-      new MSWindowsScreen(false, args().m_noHooks, m_events, args().m_enableLangSync, args().m_clientScrollDirection),
-      m_events
+#if defined(Q_OS_WIN)
+  return new deskflow::Computer(
+      new MSWindowsComputer(false, Settings::value(Settings::Core::UseHooks).toBool(), getEvents(), languageSync),
+      getEvents()
   );
-#endif
-
-#if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
+#elif defined(Q_OS_MACOS)
+  return new deskflow::Computer(new OSXComputer(getEvents(), false, languageSync), getEvents());
+#else
   if (deskflow::platform::isWayland()) {
 #if WINAPI_LIBEI
-    LOG((CLOG_INFO "using ei screen for wayland"));
-    return new deskflow::Screen(new deskflow::EiScreen(false, m_events, true), m_events);
+    LOG_INFO("detected wayland platform");
+    return new deskflow::Computer(new deskflow::EiComputer(false, getEvents(), true), getEvents());
 #else
     throw XNoEiSupport();
 #endif
   }
-#endif
-
 #if WINAPI_XWINDOWS
-  LOG((CLOG_INFO "using legacy x windows screen"));
-  return new deskflow::Screen(
-      new XWindowsScreen(args().m_display, false, args().m_yscroll, m_events, args().m_clientScrollDirection), m_events
-  );
-
-#endif
-
-#if WINAPI_CARBON
-  return new deskflow::Screen(
-      new OSXScreen(m_events, false, args().m_enableLangSync, args().m_clientScrollDirection), m_events
+  LOG_INFO("detected X11 platform");
+  return new deskflow::Computer(
+      new XWindowsComputer(qPrintable(Settings::value(Settings::Core::Display).toString()), false, getEvents()),
+      getEvents()
   );
 #endif
+#endif // end os check
 }
 
-void ClientApp::updateStatus() const
+deskflow::Computer *ClientApp::openClientComputer()
 {
-  updateStatus("");
-}
-
-void ClientApp::updateStatus(const std::string_view &) const
-{
-  // do nothing
-}
-
-void ClientApp::handleScreenError()
-{
-  LOG((CLOG_CRIT "error on screen"));
-  m_events->addEvent(Event(EventTypes::Quit));
-}
-
-deskflow::Screen *ClientApp::openClientScreen()
-{
-  deskflow::Screen *screen = createScreen();
-  m_events->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
-    handleScreenError();
+  deskflow::Computer *computer = createComputer();
+  getEvents()->addHandler(EventTypes::ComputerError, computer->getEventTarget(), [this](const auto &) {
+    handleComputerError();
   });
-  return screen;
+  return computer;
 }
 
-void ClientApp::closeClientScreen(deskflow::Screen *screen)
+void ClientApp::closeClientComputer(deskflow::Computer *computer)
 {
-  if (screen != nullptr) {
-    m_events->removeHandler(EventTypes::ScreenError, screen->getEventTarget());
-    delete screen;
+  if (computer != nullptr) {
+    getEvents()->removeHandler(EventTypes::ComputerError, computer->getEventTarget());
+    delete computer;
   }
 }
 
 void ClientApp::handleClientRestart(const Event &, EventQueueTimer *timer)
 {
   // discard old timer
-  m_events->deleteTimer(timer);
-  m_events->removeHandler(EventTypes::Timer, timer);
+  getEvents()->deleteTimer(timer);
+  getEvents()->removeHandler(EventTypes::Timer, timer);
 
   // reconnect
   startClient();
@@ -232,31 +160,47 @@ void ClientApp::handleClientRestart(const Event &, EventQueueTimer *timer)
 
 void ClientApp::scheduleClientRestart(double retryTime)
 {
+  LOG_DEBUG("retry in %.0f seconds", retryTime);
+  ipcSendToClient("retryIn", QString::number(retryTime, 'f', 0));
   // install a timer and handler to retry later
-  LOG((CLOG_DEBUG "retry in %.0f seconds", retryTime));
-  EventQueueTimer *timer = m_events->newOneShotTimer(retryTime, nullptr);
-  m_events->addHandler(EventTypes::Timer, timer, [this, timer](const auto &e) { handleClientRestart(e, timer); });
+  EventQueueTimer *timer = getEvents()->newOneShotTimer(retryTime, nullptr);
+  getEvents()->addHandler(EventTypes::Timer, timer, [this, timer](const auto &e) { handleClientRestart(e, timer); });
 }
 
-void ClientApp::handleClientConnected() const
+void ClientApp::handleClientConnected()
 {
-  LOG((CLOG_NOTE "connected to server"));
-  updateStatus();
+  LOG_DEBUG("connected to server");
+  ipcSendConnectionState(deskflow::core::ConnectionState::Connected);
+  // Reset server index on successful connection
+  m_currentServerIndex = 0;
+  m_lastServerAddressIndex = 0;
 }
 
 void ClientApp::handleClientFailed(const Event &e)
 {
   if ((++m_lastServerAddressIndex) < m_client->getLastResolvedAddressesCount()) {
+    // Try next resolved address for current hostname
     std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
 
-    updateStatus(std::string("Failed to connect to server: ") + info->m_what + " Trying next address...");
-    LOG((CLOG_WARN "failed to connect to server=%s, trying next address", info->m_what.c_str()));
+    LOG_WARN("failed to connect to server=%s, trying next resolved address", qPrintable(info->m_what));
     if (!m_suspended) {
-      scheduleClientRestart(s_retryTime);
+      scheduleClientRestart(retryTime());
     }
   } else {
+    // All resolved addresses exhausted, try next server in list
     m_lastServerAddressIndex = 0;
-    handleClientRefused(e);
+    tryNextServer();
+
+    if (m_currentServerIndex == 0) {
+      // We've cycled through all servers, treat as refused
+      handleClientRefused(e);
+    } else {
+      std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
+      LOG_WARN("failed to connect to server=%s, trying next server in list", qPrintable(info->m_what));
+      if (!m_suspended) {
+        scheduleClientRestart(retryTime());
+      }
+    }
   }
 }
 
@@ -264,44 +208,43 @@ void ClientApp::handleClientRefused(const Event &e)
 {
   std::unique_ptr<Client::FailInfo> info(static_cast<Client::FailInfo *>(e.getData()));
 
-  updateStatus(std::string("Failed to connect to server: ") + info->m_what);
-  if (!args().m_restartable || !info->m_retry) {
-    LOG((CLOG_ERR "failed to connect to server: %s", info->m_what.c_str()));
-    m_events->addEvent(Event(EventTypes::Quit));
+  if (!info->m_retry) {
+    LOG_ERR("failed to connect to server: %s", qPrintable(info->m_what));
+    getEvents()->addEvent(Event(EventTypes::Quit));
   } else {
-    LOG((CLOG_WARN "failed to connect to server: %s", info->m_what.c_str()));
+    LOG_WARN("failed to connect to server: %s", qPrintable(info->m_what));
     if (!m_suspended) {
-      scheduleClientRestart(s_retryTime);
+      scheduleClientRestart(retryTime());
+      m_retryCount++;
     }
   }
 }
 
 void ClientApp::handleClientDisconnected()
 {
-  LOG((CLOG_NOTE "disconnected from server"));
-  if (!args().m_restartable) {
-    m_events->addEvent(Event(EventTypes::Quit));
-  } else if (!m_suspended) {
-    scheduleClientRestart(s_retryTime);
+  m_retryCount = 0;
+  LOG_DEBUG("disconnected from server");
+  ipcSendConnectionState(deskflow::core::ConnectionState::Disconnected);
+  if (!m_suspended) {
+    scheduleClientRestart(retryTime());
   }
-  updateStatus();
 }
 
-Client *ClientApp::openClient(const std::string &name, const NetworkAddress &address, deskflow::Screen *screen)
+Client *ClientApp::openClient(const std::string &name, const NetworkAddress &address, deskflow::Computer *computer)
 {
-  auto *client = new Client(m_events, name, address, getSocketFactory(), screen, args());
+  auto *client = new Client(getEvents(), name, address, getSocketFactory(), computer);
 
   try {
-    m_events->addHandler(EventTypes::ClientConnected, client->getEventTarget(), [this](const auto &) {
+    getEvents()->addHandler(EventTypes::ClientConnected, client->getEventTarget(), [this](const auto &) {
       handleClientConnected();
     });
-    m_events->addHandler(EventTypes::ClientConnectionFailed, client->getEventTarget(), [this](const auto &e) {
+    getEvents()->addHandler(EventTypes::ClientConnectionFailed, client->getEventTarget(), [this](const auto &e) {
       handleClientFailed(e);
     });
-    m_events->addHandler(EventTypes::ClientConnectionRefused, client->getEventTarget(), [this](const auto &e) {
+    getEvents()->addHandler(EventTypes::ClientConnectionRefused, client->getEventTarget(), [this](const auto &e) {
       handleClientRefused(e);
     });
-    m_events->addHandler(EventTypes::ClientDisconnected, client->getEventTarget(), [this](const auto &) {
+    getEvents()->addHandler(EventTypes::ClientDisconnected, client->getEventTarget(), [this](const auto &) {
       handleClientDisconnected();
     });
 
@@ -319,67 +262,58 @@ void ClientApp::closeClient(Client *client)
     return;
   }
   using enum EventTypes;
-  m_events->removeHandler(ClientConnected, client);
-  m_events->removeHandler(ClientConnectionFailed, client);
-  m_events->removeHandler(ClientConnectionRefused, client);
-  m_events->removeHandler(ClientDisconnected, client);
+  auto *target = client->getEventTarget();
+  getEvents()->removeHandler(ClientConnected, target);
+  getEvents()->removeHandler(ClientConnectionFailed, target);
+  getEvents()->removeHandler(ClientConnectionRefused, target);
+  getEvents()->removeHandler(ClientDisconnected, target);
   delete client;
-}
-
-int ClientApp::foregroundStartup(int argc, char **argv)
-{
-  initApp(argc, argv);
-
-  // never daemonize
-  return mainLoop();
 }
 
 bool ClientApp::startClient()
 {
-  double retryTime;
-  deskflow::Screen *clientScreen = nullptr;
+  deskflow::Computer *clientComputer = nullptr;
   try {
-    if (m_clientScreen == nullptr) {
-      clientScreen = openClientScreen();
-      m_client = openClient(args().m_name, *m_serverAddress, clientScreen);
-      m_clientScreen = clientScreen;
-      LOG((CLOG_NOTE "started client"));
+    if (m_clientComputer == nullptr) {
+      clientComputer = openClientComputer();
+      m_client = openClient(
+          Settings::value(Settings::Core::ComputerName).toString().toStdString(), getCurrentServerAddress(),
+          clientComputer
+      );
+      m_clientComputer = clientComputer;
+      LOG_INFO("started client");
     }
 
+    m_client->setServerAddress(getCurrentServerAddress());
     m_client->connect(m_lastServerAddressIndex);
 
-    updateStatus();
     return true;
-  } catch (XScreenUnavailable &e) {
-    LOG((CLOG_WARN "secondary screen unavailable: %s", e.what()));
-    closeClientScreen(clientScreen);
-    updateStatus(std::string("secondary screen unavailable: ") + e.what());
-    retryTime = e.getRetryTime();
-  } catch (XScreenOpenFailure &e) {
-    LOG((CLOG_CRIT "failed to start client: %s", e.what()));
-    closeClientScreen(clientScreen);
+  } catch (X11DisplayUnavailableException &e) {
+    LOG_WARN("secondary computer unavailable: %s", e.what());
+    closeClientComputer(clientComputer);
+  } catch (DisplayOpenFailureException &e) {
+    LOG_CRIT("failed to start client: %s", e.what());
+    closeClientComputer(clientComputer);
+    m_retryCount = 0;
     return false;
-  } catch (XBase &e) {
-    LOG((CLOG_CRIT "failed to start client: %s", e.what()));
-    closeClientScreen(clientScreen);
+  } catch (BaseException &e) {
+    LOG_CRIT("failed to start client: %s", e.what());
+    closeClientComputer(clientComputer);
+    m_retryCount = 0;
     return false;
   }
 
-  if (args().m_restartable) {
-    scheduleClientRestart(retryTime);
-    return true;
-  } else {
-    // don't try again
-    return false;
-  }
+  scheduleClientRestart(retryTime());
+  return true;
 }
 
 void ClientApp::stopClient()
 {
   closeClient(m_client);
-  closeClientScreen(m_clientScreen);
+  closeClientComputer(m_clientComputer);
   m_client = nullptr;
-  m_clientScreen = nullptr;
+  m_clientComputer = nullptr;
+  m_retryCount = 0;
 }
 
 int ClientApp::mainLoop()
@@ -389,84 +323,84 @@ int ClientApp::mainLoop()
   setSocketMultiplexer(std::make_unique<SocketMultiplexer>());
 
   // start client, etc
-  appUtil().startNode();
+  startNode();
 
   // run event loop.  if startClient() failed we're supposed to retry
   // later.  the timer installed by startClient() will take care of
   // that.
-  DAEMON_RUNNING(true);
-
-#if WINAPI_CARBON
-
-  Thread thread(new TMethodJob<ClientApp>(this, &ClientApp::runEventsLoop, nullptr));
-
-  // wait until carbon loop is ready
-  OSXScreen *screen = dynamic_cast<OSXScreen *>(m_clientScreen->getPlatformScreen());
-  screen->waitForCarbonLoop();
-
-  runCocoaApp();
-#else
-  m_events->loop();
-#endif
-
-  DAEMON_RUNNING(false);
+  int exitCode = getEvents()->loop();
 
   // close down
-  LOG((CLOG_DEBUG1 "stopping client"));
+  LOG_DEBUG("stopping client");
   stopClient();
-  updateStatus();
-  LOG((CLOG_NOTE "stopped client"));
+  LOG_INFO("stopped client");
 
-  return s_exitSuccess;
+  return exitCode;
 }
 
-static int daemonMainLoopStatic(int argc, const char **argv)
+int ClientApp::start()
 {
-  return ClientApp::instance().daemonMainLoop(argc, argv);
+  initApp();
+  return mainLoop();
 }
 
-int ClientApp::standardStartup(int argc, char **argv)
+int ClientApp::runInner(StartupFunc startup)
 {
-  initApp(argc, argv);
-
-  // daemonize if requested
-  if (args().m_daemon) {
-    return ARCH->daemonize(daemonName(), &daemonMainLoopStatic);
-  } else {
-    return mainLoop();
-  }
-}
-
-int ClientApp::runInner(int argc, char **argv, StartupFunc startup)
-{
-  // general initialization
-  m_serverAddress = new NetworkAddress;
-  args().m_pname = QFileInfo(argv[0]).fileName().toLocal8Bit().constData();
-
   int result;
   try {
     // run
-    result = startup(argc, argv);
+    result = startup();
   } catch (...) {
-    delete m_serverAddress;
-
     throw;
   }
 
   return result;
 }
 
+NetworkAddress &ClientApp::getCurrentServerAddress()
+{
+  if (m_serverAddresses.isEmpty()) {
+    throw std::runtime_error("No server addresses configured");
+  }
+  return m_serverAddresses[m_currentServerIndex];
+}
+
+void ClientApp::tryNextServer()
+{
+  if (m_serverAddresses.size() > 1) {
+    m_currentServerIndex = (m_currentServerIndex + 1) % m_serverAddresses.size();
+    LOG_DEBUG("switching to server %zu of %zu", m_currentServerIndex + 1, m_serverAddresses.size());
+  }
+}
+
 void ClientApp::startNode()
 {
   // start the client.  if this return false then we've failed and
   // we shouldn't retry.
-  LOG((CLOG_DEBUG1 "starting client"));
+  LOG_VERBOSE("starting client");
   if (!startClient()) {
-    m_bye(s_exitFailed);
+    bye(s_exitFailed);
   }
 }
 
 ISocketFactory *ClientApp::getSocketFactory() const
 {
-  return new TCPSocketFactory(m_events, getSocketMultiplexer());
+  return new TCPSocketFactory(getEvents(), getSocketMultiplexer());
+}
+
+double ClientApp::retryTime() const
+{
+  if (!Settings::value(Settings::Client::DynamicConnectionRetry).toBool() || m_retryCount < 300) // 5 minutes
+    return 1;
+  if (m_retryCount < 360) // 5 minutes
+    return 5;
+  if (m_retryCount < 390) // 5 minutes
+    return 10;
+  if (m_retryCount < 410) // 10 minutes
+    return 30;
+  if (m_retryCount < 420) // 10 minutes
+    return 60;
+  if (m_retryCount < 430) // 20 minutes
+    return 120;
+  return 300;
 }

@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2004 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -9,7 +9,6 @@
 
 #import "base/IEventQueue.h"
 #import "base/Log.h"
-#import "deskflow/IPrimaryScreen.h"
 #import "platform/OSXScreenSaverUtil.h"
 
 #import <string.h>
@@ -17,7 +16,7 @@
 
 // TODO: upgrade deprecated function usage in these functions.
 void getProcessSerialNumber(const char *name, ProcessSerialNumber &psn);
-bool isScreenSaverEngine(const ProcessSerialNumber &psn);
+bool isComputerSaverEngine(const ProcessSerialNumber &psn);
 
 //
 // OSXScreenSaver
@@ -88,9 +87,9 @@ bool OSXScreenSaver::isActive() const
 
 void OSXScreenSaver::processLaunched(ProcessSerialNumber psn)
 {
-  if (isScreenSaverEngine(psn)) {
+  if (isComputerSaverEngine(psn)) {
     m_screenSaverPSN = psn;
-    LOG((CLOG_DEBUG1 "screen saver engine launched, enabled=%d", m_enabled));
+    LOG_VERBOSE("computer saver engine launched, enabled=%d", m_enabled);
     if (m_enabled) {
       m_events->addEvent(Event(EventTypes::PrimaryScreenSaverActivated, m_eventTarget));
     }
@@ -100,7 +99,7 @@ void OSXScreenSaver::processLaunched(ProcessSerialNumber psn)
 void OSXScreenSaver::processTerminated(ProcessSerialNumber psn)
 {
   if (m_screenSaverPSN.highLongOfPSN == psn.highLongOfPSN && m_screenSaverPSN.lowLongOfPSN == psn.lowLongOfPSN) {
-    LOG((CLOG_DEBUG1 "screen saver engine terminated, enabled=%d", m_enabled));
+    LOG_VERBOSE("computer saver engine terminated, enabled=%d", m_enabled);
     if (m_enabled) {
       m_events->addEvent(Event(EventTypes::PrimaryScreenSaverDeactivated, m_eventTarget));
     }
@@ -160,13 +159,14 @@ void getProcessSerialNumber(const char *name, ProcessSerialNumber &psn)
   }
 }
 
-bool isScreenSaverEngine(const ProcessSerialNumber &psn)
+bool isComputerSaverEngine(const ProcessSerialNumber &psn)
 {
-  CFStringRef processName;
+  CFStringRef processName = nullptr;
   OSStatus err = CopyProcessName(&psn, &processName);
-  bool result = (err == 0 && CFEqual(CFSTR("ScreenSaverEngine"), processName));
-  CFRelease(processName);
-
+  const bool result = (err == 0 && CFEqual(CFSTR("ScreenSaverEngine"), processName));
+  if (processName) {
+    CFRelease(processName);
+  }
   return result;
 }
 

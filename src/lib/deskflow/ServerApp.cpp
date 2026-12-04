@@ -1,7 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
- * SPDX-FileCopyrightText: (C) 2012 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2025 - 2026 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -11,55 +11,43 @@
 #include "arch/Arch.h"
 #include "base/IEventQueue.h"
 #include "base/Log.h"
-#include "base/Path.h"
+#include "common/ExitCodes.h"
+#include "common/PlatformInfo.h"
+#include "common/Settings.h"
 #include "deskflow/App.h"
-#include "deskflow/ArgParser.h"
-#include "deskflow/Screen.h"
-#include "deskflow/ServerArgs.h"
-#include "deskflow/XScreen.h"
+#include "deskflow/Computer.h"
+#include "deskflow/DisplayException.h"
+#include "deskflow/ProtocolTypes.h"
+#include "deskflow/ipc/CoreIpc.h"
+#include "net/SocketException.h"
 #include "net/SocketMultiplexer.h"
 #include "net/TCPSocketFactory.h"
-#include "net/XSocket.h"
 #include "server/ClientListener.h"
 #include "server/ClientProxy.h"
 #include "server/Config.h"
 #include "server/PrimaryClient.h"
 #include "server/Server.h"
 
-// must be before screen header includes
+// must be before computer header includes
 #include <QFileInfo>
 
-#if SYSAPI_WIN32
-#include "arch/win32/ArchMiscWindows.h"
-#endif
-
-#if WINAPI_MSWINDOWS
-#include "platform/MSWindowsScreen.h"
+#if defined(Q_OS_WIN)
+#include "platform/MSWindowsComputer.h"
 #endif
 
 #if WINAPI_XWINDOWS
-#include "platform/XWindowsScreen.h"
+#include "platform/XWindowsComputer.h"
 #endif
 
 #if WINAPI_LIBEI
-#include "platform/EiScreen.h"
+#include "platform/EiComputer.h"
 #endif
 
-#if WINAPI_CARBON
-#include "base/TMethodJob.h"
-#include "mt/Thread.h"
-#include "platform/OSXCocoaApp.h"
-#include "platform/OSXScreen.h"
-#endif
-
-#if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
-#include "platform/Wayland.h"
+#if defined(Q_OS_MACOS)
+#include "platform/OSXComputer.h"
 #endif
 
 #include <fstream>
-#include <iostream>
-#include <sstream>
-#include <stdio.h>
 
 using namespace deskflow::server;
 
@@ -67,77 +55,26 @@ using namespace deskflow::server;
 // ServerApp
 //
 
-ServerApp::ServerApp(IEventQueue *events) : App(events, new deskflow::ServerArgs())
+ServerApp::ServerApp(IEventQueue *events, const QString &processName) : App(events, processName)
 {
+  m_name = Settings::value(Settings::Core::ComputerName).toString().toStdString();
   // do nothing
 }
 
-void ServerApp::parseArgs(int argc, const char *const *argv)
+void ServerApp::parseArgs()
 {
-
-  ArgParser argParser(this);
-  bool result = argParser.parseServerArgs(args(), argc, argv);
-
-  if (!result || args().m_shouldExitOk || args().m_shouldExitFail) {
-    if (args().m_shouldExitOk) {
-      m_bye(s_exitSuccess);
-    } else {
-      m_bye(s_exitArgs);
-    }
+  if (const auto address = Settings::value(Settings::Core::Interface).toString(); !address.isEmpty()) {
+    *m_deskflowAddress = NetworkAddress(address.toStdString(), Settings::value(Settings::Core::Port).toInt());
   } else {
-    if (!args().m_deskflowAddress.empty()) {
-      try {
-        *m_deskflowAddress = NetworkAddress(args().m_deskflowAddress, kDefaultPort);
-        m_deskflowAddress->resolve();
-      } catch (XSocketAddress &e) {
-        LOG((CLOG_CRIT "%s: %s" BYE, args().m_pname, e.what(), args().m_pname));
-        m_bye(s_exitArgs);
-      }
-    }
+    *m_deskflowAddress = NetworkAddress(Settings::value(Settings::Core::Port).toInt());
   }
-}
 
-void ServerApp::help()
-{
-  std::stringstream help;
-  help << "Usage: " << args().m_pname
-
-       << " --config <pathname>"
-       << " [--address <address>]"
-
-#if WINAPI_XWINDOWS
-       << " [--display <display>]"
-#endif
-
-       << s_helpSysArgs << s_helpCommonArgs << "\n"
-       << "\n"
-       << "Start the " << kAppName << " mouse/keyboard sharing server.\n"
-       << "\n"
-       << "  -a, --address <address>  listen for clients on the given address.\n"
-       << "  -c, --config <pathname>  path of the configuration file\n"
-       << s_helpGeneralArgs
-       << "      --disable-client-cert-check disable client SSL certificate \n"
-          "                                     checking (deprecated)\n"
-       << s_helpSysInfo << s_helpVersionArgs << "\n"
-
-#if WINAPI_XWINDOWS
-       << "      --display <display>  when in X mode, connect to the X server\n"
-       << "                             at <display>.\n"
-#endif
-
-       << "* marks defaults.\n"
-
-       << s_helpNoWayland
-
-       << "\n"
-       << "The argument for --address is of the form: [<hostname>][:<port>].  "
-          "The\n"
-       << "hostname must be the address or hostname of an interface on the "
-       << "system.\n"
-       << "The default is to listen on all interfaces.  The port overrides the\n"
-       << "default port, " << kDefaultPort << ".\n";
-
-  LOG((CLOG_PRINT "%s", help.str().c_str()));
+  try {
+    m_deskflowAddress->resolve();
+  } catch (SocketAddressException &e) {
+    LOG_CRIT("%s: %s" BYE, qPrintable(processName()), e.what(), qPrintable(processName()));
+    bye(s_exitArgs);
+  }
 }
 
 void ServerApp::reloadSignalHandler(Arch::ThreadSignal, void *)
@@ -148,45 +85,50 @@ void ServerApp::reloadSignalHandler(Arch::ThreadSignal, void *)
 
 void ServerApp::reloadConfig()
 {
-  LOG((CLOG_DEBUG "reload configuration"));
-  if (loadConfig(args().m_configFile)) {
+  LOG_DEBUG("reload configuration");
+  if (loadConfig(Settings::serverConfigFile())) {
     if (m_server != nullptr) {
-      m_server->setConfig(*args().m_config);
+      m_server->setConfig(*m_config);
     }
-    LOG((CLOG_NOTE "reloaded configuration"));
+    LOG_INFO("reloaded configuration");
   }
 }
 
 void ServerApp::loadConfig()
 {
-  const auto path = args().m_configFile;
-  if (path.empty()) {
-    LOG((CLOG_CRIT "no configuration path provided"));
-    m_bye(s_exitConfig);
+  const auto path = Settings::serverConfigFile();
+  if (path.isEmpty()) {
+    LOG_CRIT("no configuration path provided");
+    bye(s_exitConfig);
   }
 
   if (!loadConfig(path)) {
-    LOG((CLOG_CRIT "%s: failed to load config: %s", args().m_pname, path.c_str()));
-    m_bye(s_exitConfig);
+    LOG_CRIT("%s: failed to load config: %s", qPrintable(processName()), path.toStdString().c_str());
+    bye(s_exitConfig);
   }
 }
 
-bool ServerApp::loadConfig(const std::string &pathname)
+bool ServerApp::loadConfig(const QString &filename)
 {
+  const auto path = filename.toStdString();
   try {
     // load configuration
-    LOG((CLOG_DEBUG "opening configuration \"%s\"", pathname.c_str()));
-    std::ifstream configStream(deskflow::filesystem::path(pathname));
+    LOG_DEBUG("opening configuration \"%s\"", path.c_str());
+#if defined(Q_OS_WIN)
+    std::ifstream configStream(filename.toStdWString());
+#else
+    std::ifstream configStream(path);
+#endif
     if (!configStream.is_open()) {
-      LOG((CLOG_ERR "cannot open configuration \"%s\"", pathname.c_str()));
+      LOG_ERR("cannot open configuration \"%s\"", path.c_str());
       return false;
     }
-    configStream >> *args().m_config;
-    LOG((CLOG_DEBUG "configuration read successfully"));
+    configStream >> *m_config;
+    LOG_DEBUG("configuration read successfully");
     return true;
-  } catch (XConfigRead &e) {
+  } catch (ServerConfigReadException &e) {
     // report error in configuration file
-    LOG((CLOG_ERR "cannot read configuration \"%s\": %s", pathname.c_str(), e.what()));
+    LOG_ERR("cannot read configuration \"%s\": %s", path.c_str(), e.what());
   }
   return false;
 }
@@ -203,7 +145,6 @@ void ServerApp::handleClientConnected(const Event &, ClientListener *listener)
   ClientProxy *client = listener->getNextClient();
   if (client != nullptr) {
     m_server->adoptClient(client);
-    updateStatus();
   }
 }
 
@@ -218,17 +159,19 @@ void ServerApp::closeServer(Server *server)
 
   // wait for clients to disconnect for up to timeout seconds
   double timeout = 3.0;
-  EventQueueTimer *timer = m_events->newOneShotTimer(timeout, nullptr);
-  m_events->addHandler(EventTypes::Timer, timer, [this](const auto &) { m_events->addEvent(Event(EventTypes::Quit)); });
-  m_events->addHandler(EventTypes::ServerDisconnected, server, [this](const auto &) {
-    m_events->addEvent(Event(EventTypes::Quit));
+  EventQueueTimer *timer = getEvents()->newOneShotTimer(timeout, nullptr);
+  getEvents()->addHandler(EventTypes::Timer, timer, [this](const auto &) {
+    getEvents()->addEvent(Event(EventTypes::Quit));
+  });
+  getEvents()->addHandler(EventTypes::ServerDisconnected, server, [this](const auto &) {
+    getEvents()->addEvent(Event(EventTypes::Quit));
   });
 
-  m_events->loop();
+  getEvents()->loop();
 
-  m_events->removeHandler(EventTypes::Timer, timer);
-  m_events->deleteTimer(timer);
-  m_events->removeHandler(EventTypes::ServerDisconnected, server);
+  getEvents()->removeHandler(EventTypes::Timer, timer);
+  getEvents()->deleteTimer(timer);
+  getEvents()->removeHandler(EventTypes::ServerDisconnected, server);
 
   // done with server
   delete server;
@@ -237,41 +180,32 @@ void ServerApp::closeServer(Server *server)
 void ServerApp::stopRetryTimer()
 {
   if (m_timer != nullptr) {
-    m_events->removeHandler(EventTypes::Timer, m_timer);
-    m_events->deleteTimer(m_timer);
+    getEvents()->removeHandler(EventTypes::Timer, m_timer);
+    getEvents()->deleteTimer(m_timer);
     m_timer = nullptr;
   }
-}
-
-void ServerApp::updateStatus() const
-{
-  updateStatus("");
-}
-
-void ServerApp::updateStatus(const std::string_view &msg) const
-{
-  // do nothing
 }
 
 void ServerApp::closeClientListener(ClientListener *listen)
 {
   if (listen != nullptr) {
-    m_events->removeHandler(EventTypes::ClientListenerAccepted, listen);
+    getEvents()->removeHandler(EventTypes::ClientListenerAccepted, listen);
     delete listen;
   }
 }
 
 void ServerApp::stopServer()
 {
-  if (m_serverState == kStarted) {
+  using enum ServerState;
+  if (m_serverState == Started) {
     closeServer(m_server);
     closeClientListener(m_listener);
     m_server = nullptr;
     m_listener = nullptr;
-    m_serverState = kInitialized;
-  } else if (m_serverState == kStarting) {
+    m_serverState = Initialized;
+  } else if (m_serverState == Starting) {
     stopRetryTimer();
-    m_serverState = kInitialized;
+    m_serverState = Initialized;
   }
   assert(m_server == nullptr);
   assert(m_listener == nullptr);
@@ -282,33 +216,34 @@ void ServerApp::closePrimaryClient(PrimaryClient *primaryClient)
   delete primaryClient;
 }
 
-void ServerApp::closeServerScreen(deskflow::Screen *screen)
+void ServerApp::closeServerComputer(deskflow::Computer *computer)
 {
-  if (screen != nullptr) {
+  if (computer != nullptr) {
     using enum EventTypes;
-    m_events->removeHandler(ScreenError, screen->getEventTarget());
-    m_events->removeHandler(ScreenSuspend, screen->getEventTarget());
-    m_events->removeHandler(ScreenResume, screen->getEventTarget());
-    delete screen;
+    getEvents()->removeHandler(ComputerError, computer->getEventTarget());
+    getEvents()->removeHandler(ComputerSuspend, computer->getEventTarget());
+    getEvents()->removeHandler(ComputerResume, computer->getEventTarget());
+    delete computer;
   }
 }
 
 void ServerApp::cleanupServer()
 {
+  using enum ServerState;
   stopServer();
-  if (m_serverState == kInitialized) {
+  if (m_serverState == Initialized) {
     closePrimaryClient(m_primaryClient);
-    closeServerScreen(m_serverScreen);
+    closeServerComputer(m_serverComputer);
     m_primaryClient = nullptr;
-    m_serverScreen = nullptr;
-    m_serverState = kUninitialized;
-  } else if (m_serverState == kInitializing || m_serverState == kInitializingToStart) {
+    m_serverComputer = nullptr;
+    m_serverState = Uninitialized;
+  } else if (m_serverState == Initializing || m_serverState == InitializingToStart) {
     stopRetryTimer();
-    m_serverState = kUninitialized;
+    m_serverState = Uninitialized;
   }
   assert(m_primaryClient == nullptr);
-  assert(m_serverScreen == nullptr);
-  assert(m_serverState == kUninitialized);
+  assert(m_serverComputer == nullptr);
+  assert(m_serverState == Uninitialized);
 }
 
 void ServerApp::retryHandler()
@@ -319,38 +254,39 @@ void ServerApp::retryHandler()
 
   // try initializing/starting the server again
   switch (m_serverState) {
-  case kUninitialized:
-  case kInitialized:
-  case kStarted:
+    using enum ServerState;
+  case Uninitialized:
+  case Initialized:
+  case Started:
     assert(0 && "bad internal server state");
     break;
 
-  case kInitializing:
-    LOG((CLOG_DEBUG1 "retry server initialization"));
-    m_serverState = kUninitialized;
+  case Initializing:
+    LOG_VERBOSE("retry server initialization");
+    m_serverState = Uninitialized;
     if (!initServer()) {
-      m_events->addEvent(Event(EventTypes::Quit));
+      getEvents()->addEvent(Event(EventTypes::Quit));
     }
     break;
 
-  case kInitializingToStart:
-    LOG((CLOG_DEBUG1 "retry server initialization"));
-    m_serverState = kUninitialized;
+  case InitializingToStart:
+    LOG_VERBOSE("retry server initialization");
+    m_serverState = Uninitialized;
     if (!initServer()) {
-      m_events->addEvent(Event(EventTypes::Quit));
-    } else if (m_serverState == kInitialized) {
-      LOG((CLOG_DEBUG1 "starting server"));
+      getEvents()->addEvent(Event(EventTypes::Quit));
+    } else if (m_serverState == Initialized) {
+      LOG_VERBOSE("starting server");
       if (!startServer()) {
-        m_events->addEvent(Event(EventTypes::Quit));
+        getEvents()->addEvent(Event(EventTypes::Quit));
       }
     }
     break;
 
-  case kStarting:
-    LOG((CLOG_DEBUG1 "retry starting server"));
-    m_serverState = kInitialized;
+  case Starting:
+    LOG_VERBOSE("retry starting server");
+    m_serverState = Initialized;
     if (!startServer()) {
-      m_events->addEvent(Event(EventTypes::Quit));
+      getEvents()->addEvent(Event(EventTypes::Quit));
     }
     break;
   }
@@ -358,168 +294,138 @@ void ServerApp::retryHandler()
 
 bool ServerApp::initServer()
 {
+  using enum ServerState;
   // skip if already initialized or initializing
-  if (m_serverState != kUninitialized) {
+  if (m_serverState != Uninitialized) {
     return true;
   }
 
-  double retryTime;
-  deskflow::Screen *serverScreen = nullptr;
+  deskflow::Computer *serverComputer = nullptr;
   PrimaryClient *primaryClient = nullptr;
   try {
-    std::string name = args().m_config->getCanonicalName(args().m_name);
-    serverScreen = openServerScreen();
-    primaryClient = openPrimaryClient(name, serverScreen);
-    m_serverScreen = serverScreen;
+    std::string name = m_config->getCanonicalName(m_name);
+    serverComputer = openServerComputer();
+    primaryClient = openPrimaryClient(name, serverComputer);
+    m_serverComputer = serverComputer;
     m_primaryClient = primaryClient;
-    m_serverState = kInitialized;
-    updateStatus();
+    m_serverState = Initialized;
     return true;
-  } catch (XScreenUnavailable &e) {
-    LOG((CLOG_WARN "primary screen unavailable: %s", e.what()));
+  } catch (X11DisplayUnavailableException &e) {
+    LOG_WARN("primary computer unavailable: %s", e.what());
     closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
-    updateStatus(std::string("primary screen unavailable: ") + e.what());
-    retryTime = e.getRetryTime();
-  } catch (XScreenOpenFailure &e) {
-    LOG((CLOG_CRIT "failed to start server: %s", e.what()));
+    closeServerComputer(serverComputer);
+  } catch (DisplayOpenFailureException &e) {
+    LOG_CRIT("failed to start server: %s", e.what());
     closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
+    closeServerComputer(serverComputer);
     return false;
-  } catch (XBase &e) {
-    LOG((CLOG_CRIT "failed to start server: %s", e.what()));
+  } catch (BaseException &e) {
+    LOG_CRIT("failed to start server: %s", e.what());
     closePrimaryClient(primaryClient);
-    closeServerScreen(serverScreen);
+    closeServerComputer(serverComputer);
     return false;
   }
 
-  if (args().m_restartable) {
-    // install a timer and handler to retry later
-    assert(m_timer == nullptr);
-    LOG((CLOG_DEBUG "retry in %.0f seconds", retryTime));
-    m_timer = m_events->newOneShotTimer(retryTime, nullptr);
-    m_events->addHandler(EventTypes::Timer, m_timer, [this](const auto &) { retryHandler(); });
-    m_serverState = kInitializing;
-    return true;
-  } else {
-    // don't try again
-    return false;
-  }
+  return false;
 }
 
-deskflow::Screen *ServerApp::openServerScreen()
+deskflow::Computer *ServerApp::openServerComputer()
 {
-  deskflow::Screen *screen = createScreen();
-  m_events->addHandler(EventTypes::ScreenError, screen->getEventTarget(), [this](const auto &) {
-    handleScreenError();
+  deskflow::Computer *computer = createComputer();
+  getEvents()->addHandler(EventTypes::ComputerError, computer->getEventTarget(), [this](const auto &) {
+    handleComputerError();
   });
-  m_events->addHandler(EventTypes::ScreenSuspend, screen->getEventTarget(), [this](const auto &) { handleSuspend(); });
-  m_events->addHandler(EventTypes::ScreenResume, screen->getEventTarget(), [this](const auto &) { handleResume(); });
-  return screen;
+  getEvents()->addHandler(EventTypes::ComputerSuspend, computer->getEventTarget(), [this](const auto &) {
+    handleSuspend();
+  });
+  getEvents()->addHandler(EventTypes::ComputerResume, computer->getEventTarget(), [this](const auto &) {
+    handleResume();
+  });
+  return computer;
 }
 
 bool ServerApp::startServer()
 {
+  using enum ServerState;
   // skip if already started or starting
-  if (m_serverState == kStarting || m_serverState == kStarted) {
+  if (m_serverState == Starting || m_serverState == Started) {
     return true;
   }
 
   // initialize if necessary
-  if (m_serverState != kInitialized) {
+  if (m_serverState != Initialized) {
     if (!initServer()) {
       // hard initialization failure
       return false;
     }
-    if (m_serverState == kInitializing) {
+    if (m_serverState == Initializing) {
       // not ready to start
-      m_serverState = kInitializingToStart;
+      m_serverState = InitializingToStart;
       return true;
     }
-    assert(m_serverState == kInitialized);
+    assert(m_serverState == Initialized);
   }
 
   ClientListener *listener = nullptr;
   try {
-    listener = openClientListener(args().m_config->getDeskflowAddress());
-    m_server = openServer(*args().m_config, m_primaryClient);
+    listener = openClientListener(m_config->getDeskflowAddress());
+    m_server = openServer(*m_config, m_primaryClient);
     listener->setServer(m_server);
     m_server->setListener(listener);
     m_listener = listener;
-    updateStatus();
-    LOG((CLOG_NOTE "started server, waiting for clients"));
-    m_serverState = kStarted;
+    LOG_DEBUG("started server, waiting for clients");
+    ipcSendConnectionState(deskflow::core::ConnectionState::Listening);
+    m_serverState = Started;
     return true;
-  } catch (XSocketAddressInUse &e) {
-    if (args().m_restartable) {
-      LOG((CLOG_ERR "cannot listen for clients: %s", e.what()));
-    } else {
-      LOG((CLOG_CRIT "cannot listen for clients: %s", e.what()));
-    }
+  } catch (SocketAddressInUseException &e) {
+    LOG_CRIT("cannot listen for clients: %s", e.what());
     closeClientListener(listener);
-    updateStatus(std::string("cannot listen for clients: ") + e.what());
-  } catch (XBase &e) {
-    LOG((CLOG_CRIT "failed to start server: %s", e.what()));
+  } catch (BaseException &e) {
+    LOG_CRIT("failed to start server: %s", e.what());
     closeClientListener(listener);
     return false;
   }
 
-  if (args().m_restartable) {
-    // install a timer and handler to retry later
-    assert(m_timer == nullptr);
-    const auto retryTime = 10.0;
-    LOG((CLOG_DEBUG "retry in %.0f seconds", retryTime));
-    m_timer = m_events->newOneShotTimer(retryTime, nullptr);
-    m_events->addHandler(EventTypes::Timer, m_timer, [this](const auto &) { retryHandler(); });
-    m_serverState = kStarting;
-    return true;
-  } else {
-    // don't try again
-    return false;
-  }
+  return false;
 }
 
-deskflow::Screen *ServerApp::createScreen()
+deskflow::Computer *ServerApp::createComputer()
 {
-#if WINAPI_MSWINDOWS
-  return new deskflow::Screen(new MSWindowsScreen(true, args().m_noHooks, m_events), m_events);
-#endif
-
-#if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
+#if defined(Q_OS_WIN)
+  return new deskflow::Computer(
+      new MSWindowsComputer(true, Settings::value(Settings::Core::UseHooks).toBool(), getEvents()), getEvents()
+  );
+#elif defined(Q_OS_MACOS)
+  return new deskflow::Computer(new OSXComputer(getEvents(), true), getEvents());
+#else
   if (deskflow::platform::isWayland()) {
 #if WINAPI_LIBEI
-    LOG((CLOG_INFO "using ei screen for wayland"));
-    return new deskflow::Screen(new deskflow::EiScreen(true, m_events, true), m_events);
+    LOG_INFO("detected wayland platform");
+    return new deskflow::Computer(new deskflow::EiComputer(true, getEvents(), true), getEvents());
 #else
     throw XNoEiSupport();
 #endif
   }
-#endif
-
 #if WINAPI_XWINDOWS
-  LOG((CLOG_INFO "using legacy x windows screen"));
-  return new deskflow::Screen(new XWindowsScreen(args().m_display, true, 0, m_events), m_events);
-#elif WINAPI_CARBON
-  return new deskflow::Screen(new OSXScreen(m_events, true), m_events);
+  LOG_INFO("detected X11 platform");
+  return new deskflow::Computer(
+      new XWindowsComputer(qPrintable(Settings::value(Settings::Core::Display).toString()), true, getEvents()),
+      getEvents()
+  );
 #endif
+#endif // end os check
 }
 
-PrimaryClient *ServerApp::openPrimaryClient(const std::string &name, deskflow::Screen *screen)
+PrimaryClient *ServerApp::openPrimaryClient(const std::string &name, deskflow::Computer *computer)
 {
-  LOG((CLOG_DEBUG1 "creating primary screen"));
-  return new PrimaryClient(name, screen);
-}
-
-void ServerApp::handleScreenError()
-{
-  LOG((CLOG_CRIT "error on screen"));
-  m_events->addEvent(Event(EventTypes::Quit));
+  LOG_VERBOSE("creating primary computer");
+  return new PrimaryClient(name, computer);
 }
 
 void ServerApp::handleSuspend()
 {
   if (!m_suspended) {
-    LOG((CLOG_INFO "suspend"));
+    LOG_INFO("suspend");
     stopServer();
     m_suspended = true;
   }
@@ -528,7 +434,7 @@ void ServerApp::handleSuspend()
 void ServerApp::handleResume()
 {
   if (m_suspended) {
-    LOG((CLOG_INFO "resume"));
+    LOG_INFO("resume");
     startServer();
     m_suspended = false;
   }
@@ -538,17 +444,17 @@ ClientListener *ServerApp::openClientListener(const NetworkAddress &address)
 {
   using enum SecurityLevel;
   auto securityLevel = PlainText;
-  if (args().m_enableCrypto) {
-    if (args().m_chkPeerCert) {
+  if (Settings::value(Settings::Security::TlsEnabled).toBool()) {
+    if (Settings::value(Settings::Security::CheckPeers).toBool()) {
       securityLevel = PeerAuth;
     } else {
       securityLevel = Encrypted;
     }
   }
 
-  auto *listen = new ClientListener(getAddress(address), getSocketFactory(), m_events, securityLevel);
+  auto *listen = new ClientListener(getAddress(address), getSocketFactory(), getEvents(), securityLevel);
 
-  m_events->addHandler(EventTypes::ClientListenerAccepted, listen, [this, listen](const auto &e) {
+  getEvents()->addHandler(EventTypes::ClientListenerAccepted, listen, [this, listen](const auto &e) {
     handleClientConnected(e, listen);
   });
 
@@ -557,10 +463,11 @@ ClientListener *ServerApp::openClientListener(const NetworkAddress &address)
 
 Server *ServerApp::openServer(ServerConfig &config, PrimaryClient *primaryClient)
 {
-  auto *server = new Server(config, primaryClient, m_serverScreen, m_events, args());
+  auto *server = new Server(config, primaryClient, m_serverComputer, getEvents());
   try {
-    m_events->addHandler(EventTypes::ServerDisconnected, server, [this](const auto &) { updateStatus(); });
-    m_events->addHandler(EventTypes::ServerScreenSwitched, server, [this](const auto &) { handleScreenSwitched(); });
+    getEvents()->addHandler(EventTypes::ServerComputerSwitched, server, [this](const auto &) {
+      handleComputerSwitched();
+    });
 
   } catch (std::bad_alloc &ba) {
     delete server;
@@ -570,14 +477,14 @@ Server *ServerApp::openServer(ServerConfig &config, PrimaryClient *primaryClient
   return server;
 }
 
-void ServerApp::handleScreenSwitched() const
+void ServerApp::handleComputerSwitched() const
 {
   // do nothing
 }
 
 std::unique_ptr<ISocketFactory> ServerApp::getSocketFactory() const
 {
-  return std::make_unique<TCPSocketFactory>(m_events, getSocketMultiplexer());
+  return std::make_unique<TCPSocketFactory>(getEvents(), getSocketMultiplexer());
 }
 
 NetworkAddress ServerApp::getAddress(const NetworkAddress &address) const
@@ -591,150 +498,110 @@ int ServerApp::mainLoop()
   // on unix because threads evaporate across a fork().
   setSocketMultiplexer(std::make_unique<SocketMultiplexer>());
 
-  // if configuration has no screens then add this system
+  // if configuration has no computers then add this system
   // as the default
-  if (args().m_config->begin() == args().m_config->end()) {
-    args().m_config->addScreen(args().m_name);
+  if (m_config->begin() == m_config->end()) {
+    m_config->addComputer(m_name);
   }
 
   // set the contact address, if provided, in the config.
   // otherwise, if the config doesn't have an address, use
   // the default.
   if (m_deskflowAddress->isValid()) {
-    args().m_config->setDeskflowAddress(*m_deskflowAddress);
-  } else if (!args().m_config->getDeskflowAddress().isValid()) {
-    args().m_config->setDeskflowAddress(NetworkAddress(kDefaultPort));
+    m_config->setDeskflowAddress(*m_deskflowAddress);
+  } else if (!m_config->getDeskflowAddress().isValid()) {
+    m_config->setDeskflowAddress(NetworkAddress(kDefaultPort));
   }
 
-  // canonicalize the primary screen name
-  if (std::string primaryName = args().m_config->getCanonicalName(args().m_name); primaryName.empty()) {
-    LOG((CLOG_CRIT "unknown screen name `%s'", args().m_name.c_str()));
+  // canonicalize the primary computer name
+  if (std::string primaryName = m_config->getCanonicalName(m_name); primaryName.empty()) {
+    LOG_CRIT("unknown computer name `%s'", m_name.c_str());
     return s_exitFailed;
   }
 
   // start server, etc
-  appUtil().startNode();
+  try {
+    startNode();
+  } catch (...) {
+    // a fatal startup failure exits by throwing, skipping the cleanup below;
+    // tear down here so the computer's worker threads don't outlive the app.
+    cleanupServer();
+    throw;
+  }
 
   // handle hangup signal by reloading the server's configuration
   ARCH->setSignalHandler(Arch::ThreadSignal::Hangup, &reloadSignalHandler, nullptr);
-  m_events->addHandler(EventTypes::ServerAppReloadConfig, m_events->getSystemTarget(), [this](const auto &) {
+  getEvents()->addHandler(EventTypes::ServerAppReloadConfig, getEvents()->getSystemTarget(), [this](const auto &) {
     reloadConfig();
   });
 
   // handle force reconnect event by disconnecting clients.  they'll
   // reconnect automatically.
-  m_events->addHandler(EventTypes::ServerAppForceReconnect, m_events->getSystemTarget(), [this](const auto &) {
+  getEvents()->addHandler(EventTypes::ServerAppForceReconnect, getEvents()->getSystemTarget(), [this](const auto &) {
     forceReconnect();
   });
 
   // to work around the sticky meta keys problem, we'll give users
   // the option to reset the state of the server.
-  m_events->addHandler(EventTypes::ServerAppResetServer, m_events->getSystemTarget(), [this](const auto &) {
+  getEvents()->addHandler(EventTypes::ServerAppResetServer, getEvents()->getSystemTarget(), [this](const auto &) {
     resetServer();
   });
 
   // run event loop.  if startServer() failed we're supposed to retry
   // later.  the timer installed by startServer() will take care of
   // that.
-  DAEMON_RUNNING(true);
-
-#if WINAPI_CARBON
-
-  Thread thread(new TMethodJob<ServerApp>(this, &ServerApp::runEventsLoop, nullptr));
-
-  // wait until carbon loop is ready
-  OSXScreen *screen = dynamic_cast<OSXScreen *>(m_serverScreen->getPlatformScreen());
-  screen->waitForCarbonLoop();
-
-  runCocoaApp();
-#else
-  m_events->loop();
-#endif
-
-  DAEMON_RUNNING(false);
+  int exitCode = getEvents()->loop();
 
   // close down
-  LOG((CLOG_DEBUG1 "stopping server"));
-  m_events->removeHandler(EventTypes::ServerAppForceReconnect, m_events->getSystemTarget());
-  m_events->removeHandler(EventTypes::ServerAppReloadConfig, m_events->getSystemTarget());
+  LOG_DEBUG("stopping server");
+  getEvents()->removeHandler(EventTypes::ServerAppForceReconnect, getEvents()->getSystemTarget());
+  getEvents()->removeHandler(EventTypes::ServerAppReloadConfig, getEvents()->getSystemTarget());
   cleanupServer();
-  updateStatus();
-  LOG((CLOG_NOTE "stopped server"));
+  LOG_INFO("stopped server");
 
-  return s_exitSuccess;
+  return exitCode;
 }
 
 void ServerApp::resetServer()
 {
-  LOG((CLOG_DEBUG1 "resetting server"));
+  LOG_VERBOSE("resetting server");
   stopServer();
   cleanupServer();
   startServer();
 }
 
-int ServerApp::runInner(int argc, char **argv, StartupFunc startup)
+int ServerApp::runInner(StartupFunc startup)
 {
   // general initialization
   m_deskflowAddress = new NetworkAddress;
-  args().m_config = std::make_shared<Config>(m_events);
-  args().m_pname = QFileInfo(argv[0]).fileName().toLocal8Bit().constData();
+  m_config = std::make_shared<Config>(getEvents());
 
   // run
-  int result = startup(argc, argv);
+  int result = startup();
 
   delete m_deskflowAddress;
   return result;
 }
 
-int daemonMainLoopStatic(int argc, const char **argv)
+int ServerApp::start()
 {
-  return ServerApp::instance().daemonMainLoop(argc, argv);
-}
-
-int ServerApp::standardStartup(int argc, char **argv)
-{
-  initApp(argc, argv);
-
-  // daemonize if requested
-  if (args().m_daemon) {
-    return ARCH->daemonize(daemonName(), daemonMainLoopStatic);
-  } else {
-    return mainLoop();
-  }
-}
-
-int ServerApp::foregroundStartup(int argc, char **argv)
-{
-  initApp(argc, argv);
-
-  // never daemonize
+  initApp();
   return mainLoop();
 }
 
 const char *ServerApp::daemonName() const
 {
-#if SYSAPI_WIN32
-  return "Deskflow Server";
-#elif SYSAPI_UNIX
+  if (deskflow::platform::isWindows())
+    return "Deskflow Server";
   return "deskflow-server";
-#endif
-}
-
-const char *ServerApp::daemonInfo() const
-{
-#if SYSAPI_WIN32
-  return "Shares this computers mouse and keyboard with other computers.";
-#elif SYSAPI_UNIX
-  return "";
-#endif
 }
 
 void ServerApp::startNode()
 {
   // start the server.  if this return false then we've failed and
   // we shouldn't retry.
-  LOG((CLOG_DEBUG1 "starting server"));
+  LOG_VERBOSE("starting server");
   if (!startServer()) {
-    m_bye(s_exitFailed);
+    bye(s_exitFailed);
   }
 }

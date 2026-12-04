@@ -1,14 +1,15 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2025 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2004 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
 #pragma once
 
-#include "common/Common.h"
-#include "common/IInterface.h"
+#include <assert.h>
+#include <cstdint>
 
 class Event;
 class EventQueueTimer;
@@ -17,9 +18,10 @@ class EventQueueTimer;
 /*!
 An event queue buffer provides a queue of events for an IEventQueue.
 */
-class IEventQueueBuffer : public IInterface
+class IEventQueueBuffer
 {
 public:
+  virtual ~IEventQueueBuffer() = default;
   enum class Type : uint8_t
   {
     Unknown, //!< No event is available
@@ -63,29 +65,9 @@ public:
   */
   virtual bool addEvent(uint32_t dataID) = 0;
 
-  //@}
-  //! @name accessors
-  //@{
-
   //! Check if event queue buffer is empty
   /*!
   Return true iff the event queue buffer  is empty.
   */
   virtual bool isEmpty() const = 0;
-
-  //! Create a timer object
-  /*!
-  Create and return a timer object.  The object is opaque and is
-  used only by the buffer but it must be a valid object (i.e.
-  not nullptr).
-  */
-  virtual EventQueueTimer *newTimer(double duration, bool oneShot) const = 0;
-
-  //! Destroy a timer object
-  /*!
-  Destroy a timer object previously returned by \c newTimer().
-  */
-  virtual void deleteTimer(EventQueueTimer *) const = 0;
-
-  //@}
 };

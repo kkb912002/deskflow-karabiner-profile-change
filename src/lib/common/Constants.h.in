@@ -1,7 +1,7 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2024 - 2025 Chris Rizzitello <sithlord48@gmail.com>
- * SPDX-FileCopyrightText: (C) 2025 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2024 - 2026 Chris Rizzitello <sithlord48@gmail.com>
+ * SPDX-FileCopyrightText: (C) 2025 Synergy App Ltd
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
@@ -12,26 +12,19 @@ const auto kAppId = "@CMAKE_PROJECT_NAME@";
 const auto kAppDescription = "@CMAKE_PROJECT_DESCRIPTION@";
 const auto kDaemonBinName = "@CMAKE_PROJECT_NAME@-daemon";
 const auto kDaemonIpcName = "@CMAKE_PROJECT_NAME@-daemon";
-const auto kDaemonLogFilename = "@CMAKE_PROJECT_NAME@-daemon.log";
-const auto kDefaultLogFile = "@CMAKE_PROJECT_NAME@.log";
+const auto kRevFqdnName = "@CMAKE_PROJECT_REV_FQDN@";
 
 const auto kCopyright = //
     "Copyright @CMAKE_PROJECT_COPYRIGHT@\n"
-    "Copyright (C) 2012-2025 Symless Ltd.\n"
+    "Copyright (C) 2012-2025 Synergy App Ltd\n"
     "Copyright (C) 2009-2012 Nick Bolton\n"
     "Copyright (C) 2002-2009 Chris Schoeneman";
 
-#ifndef NDEBUG
-const auto kDebugBuild = true;
-#else
-const auto kDebugBuild = false;
-#endif
+const auto kCoreBinName = "@CORE_BINARY@";
+const auto kCoreIpcName = "@CMAKE_PROJECT_NAME@-core";
 
-const auto kTlsDirName = "tls";
-const auto kTlsCertificateFilename = "@CMAKE_PROJECT_NAME@.pem";
-const auto kTlsFingerprintLocalFilename = "local-fingerprint";
-const auto kTlsFingerprintTrustedServersFilename = "trusted-servers";
-const auto kTlsFingerprintTrustedClientsFilename = "trusted-clients";
+const auto kServerGridHeight = 3;
+const auto kServerGridWidth = 5;
 
 #ifdef _WIN32
 
@@ -40,17 +33,8 @@ const auto kWindowsRuntimeMajor = @REQUIRED_MSVC_RUNTIME_MAJOR@;
 const auto kWindowsRuntimeMinor = @REQUIRED_MSVC_RUNTIME_MINOR@;
 // clang-format on
 
-const auto kWindowsRegistryKey = "SOFTWARE\\@CMAKE_PROJECT_PROPER_NAME@";
-const auto kCloseEventName = "Global\\@CMAKE_PROJECT_PROPER_NAME@Close";
-const auto kSendSasEventName = "Global\\@CMAKE_PROJECT_PROPER_NAME@SendSAS";
-
-const auto kClientBinName = "@CMAKE_PROJECT_NAME@-client.exe";
-const auto kServerBinName = "@CMAKE_PROJECT_NAME@-server.exe";
-
-#else
-
-const auto kClientBinName = "@CMAKE_PROJECT_NAME@-client";
-const auto kServerBinName = "@CMAKE_PROJECT_NAME@-server";
+constexpr auto kAppNameW = L"@CMAKE_PROJECT_PROPER_NAME@";
+constexpr auto kCloseEventName = L"Global\\@CMAKE_PROJECT_PROPER_NAME@Close";
+constexpr auto kSendSasEventName = L"Global\\@CMAKE_PROJECT_PROPER_NAME@SendSAS";
 
 #endif
-

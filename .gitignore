@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (C) 2024 Chris Rizzitello <sithlord48@gmail.com>
-# SPDX-FileCopyrightText: Copyright (C) 2011 Symless Ltd.
+# SPDX-FileCopyrightText: Copyright (C) 2011 Synergy App Ltd
 # SPDX-FileCopyrightText: Copyright (C) 2010 Jason Axelson <BostonVaulter@gmail.com>
 # SPDX-License-Identifier: MIT
 
@@ -25,6 +25,9 @@ deskflow-config.toml
 /*.user
 *.ui.autosave
 
+#Qt creator 18 user files
+/.qtcreator
+
 # generated vcpkg file
 vcpkg.json
 
@@ -44,4 +47,8 @@ CMakeFiles/*
 /scripts
 
 # qt
-/6.9.1
+/6.11.3
+
+# Ai helperfilers
+**/[cC]laude.[mM][dD]
+**/CLAUDE.[mM][dD]

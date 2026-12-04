@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2024 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2024 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2022 Red Hat, Inc.
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -14,20 +14,13 @@
 #include "mt/Thread.h"
 
 #include <cassert>
-#include <cstdio>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
-class EventQueueTimer
-{
-};
-
 namespace deskflow {
 
-EiEventQueueBuffer::EiEventQueueBuffer(const EiScreen *screen, ei *ei, IEventQueue *events)
-    : m_ei{ei_ref(ei)},
-      m_events{events}
+EiEventQueueBuffer::EiEventQueueBuffer(ei *ei, IEventQueue *events) : m_ei{ei_ref(ei)}, m_events{events}
 {
   // We need a pipe to signal ourselves when addEvent() is called
   int pipefd[2];
@@ -45,7 +38,7 @@ EiEventQueueBuffer::~EiEventQueueBuffer()
   close(m_pipeWrite);
 }
 
-void EiEventQueueBuffer::waitForEvent(double timeout_in_ms)
+void EiEventQueueBuffer::waitForEvent(double msTimeout)
 {
   Thread::testCancel();
 
@@ -59,7 +52,7 @@ void EiEventQueueBuffer::waitForEvent(double timeout_in_ms)
   pfds[s_pipeFd].fd = m_pipeRead;
   pfds[s_pipeFd].events = POLLIN;
 
-  int timeout = (timeout_in_ms < 0.0) ? -1 : static_cast<int>(1000.0 * timeout_in_ms);
+  int timeout = (msTimeout < 0.0) ? -1 : static_cast<int>(1000.0 * msTimeout);
 
   if (int retval = poll(pfds, s_pollFdCount, timeout); retval > 0) {
     if (pfds[s_eiFd].revents & POLLIN) {
@@ -69,7 +62,7 @@ void EiEventQueueBuffer::waitForEvent(double timeout_in_ms)
       // supposed to be short-lived only. So instead, we create an nullptr-data
       // kSystemEvent whenever there's data on the fd, shove that event
       // into our event queue and once we process the event (see
-      // getEvent()), the EiScreen will call ei_dispatch() and process
+      // getEvent()), the EiComputer will call ei_dispatch() and process
       // all actual pending ei events. In theory this means that a
       // flood of ei events could starve the events added with
       // addEvents() but let's hope it doesn't come to that.
@@ -84,7 +77,7 @@ void EiEventQueueBuffer::waitForEvent(double timeout_in_ms)
       while ((result = read(m_pipeRead, buf, sizeof(buf)) > 0)) {
         total += result;
       }
-      LOG_DEBUG2("event queue read result: %d (total drained: %zd)", result, total);
+      LOG_VERBOSE("event queue read result: %d (total drained: %zd)", result, total);
     }
   }
   Thread::testCancel();
@@ -103,7 +96,7 @@ IEventQueueBuffer::Type EiEventQueueBuffer::getEvent(Event &event, uint32_t &dat
   // But this makes locking more awkward and libei isn't really designed to
   // keep calling ei_dispatch() while we hold a bunch of event refs. So instead
   // we just have a "something happened" event on the ei fd and the rest is
-  // handled by the EiScreen.
+  // handled by the EiComputer.
   //
   std::scoped_lock lock{m_mutex};
   auto pair = m_queue.front();
@@ -127,7 +120,7 @@ bool EiEventQueueBuffer::addEvent(uint32_t dataID)
 
   // tickle the pipe so our read thread wakes up
   auto result = write(m_pipeWrite, "!", 1);
-  LOG_DEBUG2("event queue write result: %d", result);
+  LOG_VERBOSE("event queue write result: %d", result);
 
   return true;
 }
@@ -137,16 +130,6 @@ bool EiEventQueueBuffer::isEmpty() const
   std::scoped_lock lock{m_mutex};
 
   return m_queue.empty();
-}
-
-EventQueueTimer *EiEventQueueBuffer::newTimer(double duration, bool oneShot) const
-{
-  return new EventQueueTimer;
-}
-
-void EiEventQueueBuffer::deleteTimer(EventQueueTimer *timer) const
-{
-  delete timer;
 }
 
 } // namespace deskflow

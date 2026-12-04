@@ -1,17 +1,17 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
 #pragma once
 
+#include "base/BaseException.h"
 #include "base/String.h"
-#include "base/XBase.h"
-#include "deskflow/IPlatformScreen.h"
+#include "deskflow/IPlatformComputer.h"
 #include "deskflow/OptionTypes.h"
-#include "deskflow/ProtocolTypes.h"
 #include "net/NetworkAddress.h"
 #include "server/InputFilter.h"
 
@@ -35,18 +35,18 @@ template <> struct iterator_traits<deskflow::server::Config>
   using pointer = std::string *;
   using reference = std::string &;
 };
-}; // namespace std
+} // namespace std
 
 namespace deskflow::server {
 
 //! Server configuration
 /*!
 This class holds server configuration information.  That includes
-the names of screens and their aliases, the links between them,
+the names of computers and their aliases, the links between them,
 and network addresses.
 
-Note that case is preserved in screen names but is ignored when
-comparing names.  Screen names and their aliases share a
+Note that case is preserved in computer names but is ignored when
+comparing names.  computer names and their aliases share a
 namespace and must be unique.
 */
 class Config
@@ -81,7 +81,6 @@ public:
 
     // compares side and interval
     bool operator==(const CellEdge &) const;
-    bool operator!=(const CellEdge &) const;
 
   private:
     void init(const std::string_view &name, Direction side, const Interval &);
@@ -125,7 +124,6 @@ private:
     bool getLink(Direction side, float position, const CellEdge *&src, const CellEdge *&dst) const;
 
     bool operator==(const Cell &) const;
-    bool operator!=(const Cell &) const;
 
     const_iterator begin() const;
     const_iterator end() const;
@@ -143,7 +141,7 @@ public:
   using link_const_iterator = Cell::const_iterator;
   using internal_const_iterator = CellMap::const_iterator;
   using all_const_iterator = NameMap::const_iterator;
-  class const_iterator : std::iterator_traits<Config>
+  class const_iterator : public std::iterator_traits<Config>
   {
   public:
     explicit const_iterator() = default;
@@ -189,10 +187,6 @@ public:
     {
       return (m_i == i.m_i);
     }
-    bool operator!=(const const_iterator &i) const
-    {
-      return (m_i != i.m_i);
-    }
 
   private:
     internal_const_iterator m_i;
@@ -204,74 +198,33 @@ public:
   //! @name manipulators
   //@{
 
-  //! Add screen
+  //! Add computer
   /*!
-  Adds a screen, returning true iff successful.  If a screen or
+  Adds a computer, returning true if successful.  If a computer or
   alias with the given name exists then it fails.
   */
-  bool addScreen(const std::string &name);
-
-  //! Rename screen
-  /*!
-  Renames a screen.  All references to the name are updated.
-  Returns true iff successful.
-  */
-  bool renameScreen(const std::string &oldName, const std::string &newName);
-
-  //! Remove screen
-  /*!
-  Removes a screen.  This also removes aliases for the screen and
-  disconnects any connections to the screen.  \c name may be an
-  alias.
-  */
-  void removeScreen(const std::string &name);
-
-  //! Remove all screens
-  /*!
-  Removes all screens, aliases, and connections.
-  */
-  void removeAllScreens();
+  bool addComputer(const std::string &name);
 
   //! Add alias
   /*!
-  Adds an alias for a screen name.  An alias can be used
-  any place the canonical screen name can (except addScreen()).
+  Adds an alias for a computer name.  An alias can be used
+  any place the canonical computer name can (except addComputer()).
   Returns false if the alias name already exists or the canonical
   name is unknown, otherwise returns true.
   */
   bool addAlias(const std::string &canonical, const std::string &alias);
 
-  //! Remove alias
-  /*!
-  Removes an alias for a screen name.  It returns false if the
-  alias is unknown or a canonical name, otherwise returns true.
-  */
-  bool removeAlias(const std::string &alias);
-
-  //! Remove aliases
-  /*!
-  Removes all aliases for a canonical screen name.  It returns false
-  if the canonical name is unknown, otherwise returns true.
-  */
-  bool removeAliases(const std::string &canonical);
-
-  //! Remove all aliases
-  /*!
-  This removes all aliases but not the screens.
-  */
-  void removeAllAliases();
-
-  //! Connect screens
+  //! Connect computers
   /*!
   Establishes a one-way connection between portions of opposite edges
-  of two screens.  Each portion is described by an interval defined
+  of two computers.  Each portion is described by an interval defined
   by two numbers, the start and end of the interval half-open on the
   end.  The numbers range from 0 to 1, inclusive, for the left/top
   to the right/bottom.  The user will be able to jump from the
-  \c srcStart to \c srcSend interval of \c srcSide of screen
-  \c srcName to the opposite side of screen \c dstName in the interval
-  \c dstStart and \c dstEnd when both screens are connected to the
-  server and the user isn't locked to a screen.  Returns false if
+  \c srcStart to \c srcSend interval of \c srcSide of computer
+  \c srcName to the opposite side of computer \c dstName in the interval
+  \c dstStart and \c dstEnd when both computers are connected to the
+  server and the user isn't locked to a computer.  Returns false if
   \c srcName is unknown.  \c srcStart must be less than or equal to
   \c srcEnd and \c dstStart must be less then or equal to \c dstEnd
   and all of \c srcStart, \c srcEnd, \c dstStart, or \c dstEnd must
@@ -282,14 +235,14 @@ public:
       float dstStart, float dstEnd
   );
 
-  //! Disconnect screens
+  //! Disconnect computers
   /*!
   Removes all connections created by connect() on side \c srcSide.
   Returns false if \c srcName is unknown.
   */
   bool disconnect(const std::string &srcName, Direction srcSide);
 
-  //! Disconnect screens
+  //! Disconnect computers
   /*!
   Removes the connections created by connect() on side \c srcSide
   covering position \c position.  Returns false if \c srcName is
@@ -304,28 +257,13 @@ public:
   */
   void setDeskflowAddress(const NetworkAddress &);
 
-  //! Add a screen option
+  //! Add a computer option
   /*!
-  Adds an option and its value to the named screen.  Replaces the
+  Adds an option and its value to the named computer.  Replaces the
   existing option's value if there is one.  Returns true iff \c name
-  is a known screen.
+  is a known computer.
   */
   bool addOption(const std::string &name, OptionID option, OptionValue value);
-
-  //! Remove a screen option
-  /*!
-  Removes an option and its value from the named screen.  Does
-  nothing if the option doesn't exist on the screen.  Returns true
-  iff \c name is a known screen.
-  */
-  bool removeOption(const std::string &name, OptionID option);
-
-  //! Remove a screen options
-  /*!
-  Removes all options and values from the named screen.  Returns true
-  iff \c name is a known screen.
-  */
-  bool removeOptions(const std::string &name);
 
   //! Get the hot key input filter
   /*!
@@ -338,44 +276,44 @@ public:
   //! @name accessors
   //@{
 
-  //! Test screen name validity
+  //! Test computer name validity
   /*!
-  Returns true iff \c name is a valid screen name.
+  Returns true iff \c name is a valid computer name.
   */
-  bool isValidScreenName(const std::string &name) const;
+  bool isValidComputerName(const std::string &name) const;
 
-  //! Get beginning (canonical) screen name iterator
+  //! Get beginning (canonical) computer name iterator
   const_iterator begin() const;
-  //! Get ending (canonical) screen name iterator
+  //! Get ending (canonical) computer name iterator
   const_iterator end() const;
 
-  //! Get beginning screen name iterator
+  //! Get beginning computer name iterator
   all_const_iterator beginAll() const;
-  //! Get ending screen name iterator
+  //! Get ending computer name iterator
   all_const_iterator endAll() const;
 
-  //! Test for screen name
+  //! Test for computer name
   /*!
-  Returns true iff \c name names a screen.
+  Returns true iff \c name names a computer.
   */
-  virtual bool isScreen(const std::string &name) const;
+  virtual bool isComputer(const std::string &name) const;
 
-  //! Test for canonical screen name
+  //! Test for canonical computer name
   /*!
-  Returns true iff \c name is the canonical name of a screen.
+  Returns true iff \c name is the canonical name of a computer.
   */
   bool isCanonicalName(const std::string &name) const;
 
   //! Get canonical name
   /*!
-  Returns the canonical name of a screen or the empty string if
+  Returns the canonical name of a computer or the empty string if
   the name is unknown.  Returns the canonical name if one is given.
   */
   std::string getCanonicalName(const std::string &name) const;
 
   //! Get neighbor
   /*!
-  Returns the canonical screen name of the neighbor in the given
+  Returns the canonical computer name of the neighbor in the given
   direction (set through connect()) at position \c position.  Returns
   the empty string if there is no neighbor in that direction, otherwise
   saves the position on the neighbor in \c positionOut if it's not
@@ -385,14 +323,14 @@ public:
 
   //! Check for neighbor
   /*!
-  Returns \c true if the screen has a neighbor anywhere along the edge
+  Returns \c true if the computer has a neighbor anywhere along the edge
   given by the direction.
   */
   bool hasNeighbor(const std::string &, Direction) const;
 
   //! Check for neighbor
   /*!
-  Returns \c true if the screen has a neighbor in the given range along
+  Returns \c true if the computer has a neighbor in the given range along
   the edge given by the direction.
   */
   bool hasNeighbor(const std::string &, Direction, float start, float end) const;
@@ -405,36 +343,34 @@ public:
   //! Get the server address
   const NetworkAddress &getDeskflowAddress() const;
 
-  //! Get the screen options
+  //! Get the computer options
   /*!
-  Returns all the added options for the named screen.  Returns nullptr
-  if the screen is unknown and an empty collection if there are no
+  Returns all the added options for the named computer.  Returns nullptr
+  if the computer is unknown and an empty collection if there are no
   options.
   */
   const ScreenOptions *getOptions(const std::string &name) const;
 
-  //! Check for lock to screen action
+  //! Check for lock to computer action
   /*!
-  Returns \c true if this configuration has a lock to screen action.
+  Returns \c true if this configuration has a lock to computer action.
   This is for backwards compatible support of ScrollLock locking.
   */
-  bool hasLockToScreenAction() const;
+  bool hasLockToComputerAction() const;
 
   //! Compare configurations
   bool operator==(const Config &) const;
-  //! Compare configurations
-  bool operator!=(const Config &) const;
 
   //! Read configuration
   /*!
-  Reads a configuration from a context.  Throws XConfigRead on error
+  Reads a configuration from a context.  Throws ServerConfigReadException on error
   and context is unchanged.
   */
   void read(ConfigReadContext &context);
 
   //! Read configuration
   /*!
-  Reads a configuration from a stream.  Throws XConfigRead on error.
+  Reads a configuration from a stream.  Throws ServerConfigReadException on error.
   */
   friend std::istream &operator>>(std::istream &, Config &);
 
@@ -471,9 +407,7 @@ private:
       bool activate
   );
 
-  void parseScreens(const ConfigReadContext &, const std::string_view &, std::set<std::string> &screens) const;
-  static const char *getOptionName(OptionID);
-  static std::string getOptionValue(OptionID, OptionValue);
+  void parseComputers(const ConfigReadContext &, const std::string_view &, std::set<std::string> &computers) const;
 
 private:
   CellMap m_map;
@@ -481,7 +415,7 @@ private:
   NetworkAddress m_deskflowAddress;
   ScreenOptions m_globalOptions;
   InputFilter m_inputFilter;
-  bool m_hasLockToScreenAction = false;
+  bool m_hasLockToComputerAction = false;
   IEventQueue *m_events;
 };
 
@@ -494,7 +428,7 @@ class ConfigReadContext
 public:
   using ArgList = std::vector<std::string>;
 
-  ConfigReadContext(std::istream &, int32_t firstLine = 1);
+  explicit ConfigReadContext(std::istream &, int32_t firstLine = 1);
   ~ConfigReadContext() = default;
 
   bool readLine(std::string &);
@@ -502,20 +436,15 @@ public:
 
   bool operator!() const;
 
-  OptionValue parseBoolean(const std::string &) const;
-  OptionValue parseInt(const std::string &) const;
-  OptionValue parseModifierKey(const std::string &) const;
-  OptionValue parseCorner(const std::string &) const;
-  OptionValue parseCorners(const std::string &) const;
-  OptionValue parseProtocol(const std::string &) const;
   Config::Interval parseInterval(const ArgList &args) const;
   void parseNameWithArgs(
       const std::string &type, const std::string &line, const std::string &delim, std::string::size_type &index,
       std::string &name, ArgList &args
   ) const;
-  IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke) const;
-  IPlatformScreen::KeyInfo *parseKeystroke(const std::string &keystroke, const std::set<std::string> &screens) const;
-  IPlatformScreen::ButtonInfo *parseMouse(const std::string &mouse) const;
+  IPlatformComputer::KeyInfo *parseKeystroke(const std::string &keystroke) const;
+  IPlatformComputer::KeyInfo *
+  parseKeystroke(const std::string &keystroke, const std::set<std::string> &computers) const;
+  IPlatformComputer::ButtonInfo parseMouse(const std::string &mouse) const;
   KeyModifierMask parseModifier(const std::string &modifiers) const;
   std::istream &getStream() const
   {
@@ -537,16 +466,16 @@ private:
 /*!
 Thrown when a configuration stream cannot be parsed.
 */
-class XConfigRead : public XBase
+class ServerConfigReadException : public BaseException
 {
 public:
-  XConfigRead(const ConfigReadContext &context, const std::string &);
-  XConfigRead(const ConfigReadContext &context, const char *errorFmt, const std::string &arg);
-  ~XConfigRead() throw() override = default;
+  ServerConfigReadException(const ConfigReadContext &context, const std::string &);
+  ServerConfigReadException(const ConfigReadContext &context, const char *errorFmt, const std::string &arg);
+  ~ServerConfigReadException() throw() override = default;
 
 protected:
-  // XBase overrides
-  std::string getWhat() const throw() override;
+  // BaseException overrides
+  QString getWhat() const throw() override;
 
 private:
   std::string m_error;

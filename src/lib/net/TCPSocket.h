@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -8,6 +8,7 @@
 #pragma once
 
 #include "arch/IArchNetwork.h"
+#include "base/Event.h"
 #include "io/StreamBuffer.h"
 #include "mt/CondVar.h"
 #include "mt/Mutex.h"
@@ -123,7 +124,6 @@ protected:
   void sendEvent(EventTypes);
   void discardWrittenData(int bytesWrote);
 
-  IEventQueue *m_events;
   StreamBuffer m_inputBuffer;
   StreamBuffer m_outputBuffer;
 
@@ -144,6 +144,7 @@ private:
   bool m_connected;
   Mutex m_mutex;
   ArchSocket m_socket;
+  IEventQueue *m_events;
   CondVar<bool> m_flushed;
   SocketMultiplexer *m_socketMultiplexer;
 };

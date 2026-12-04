@@ -1,18 +1,20 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2025 Chris Rizzitello <sithlord48@gmail.com>
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2025 - 2026 Chris Rizzitello <sithlord48@gmail.com>
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2008 Volker Lanz <vl@fidra.de>
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
 #pragma once
 
-#include "ScreenSetupModel.h"
-#include "ServerConfig.h"
+#include "ComputerSetupModel.h"
+#include "common/NetworkProtocol.h"
+#include "config/ServerConfig.h"
 
 #include <QDialog>
 
+class SettingsDialogButtonBox;
 class QItemSelection;
 
 namespace Ui {
@@ -27,31 +29,25 @@ public:
   ServerConfigDialog(QWidget *parent, ServerConfig &config);
   ~ServerConfigDialog() override;
   bool addClient(const QString &clientName);
-
-public Q_SLOTS:
-  void accept() override;
-  void reject() override;
   void message(const QString &message)
   {
-    m_Message = message;
+    m_message = message;
   }
 
-protected Q_SLOTS:
-  void onScreenRemoved();
-
 protected:
+  void onComputerRemoved();
   void addClient();
   bool addComputer(const QString &clientName, bool doSilent);
 
   void addHotkey();
   void editHotkey();
   void removeHotkey();
-  void listHotkeysSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
+  void listHotkeysSelectionChanged(const QItemSelection &selected, [[maybe_unused]] const QItemSelection &deselected);
 
   void addAction();
   void editAction();
   void removeAction();
-  void listActionsSelectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
+  void listActionsSelectionChanged(const QItemSelection &selected, [[maybe_unused]] const QItemSelection &deselected);
 
   void toggleSwitchDoubleTap(bool enable);
   void setSwitchDoubleTap(int within);
@@ -59,7 +55,8 @@ protected:
   void toggleSwitchDelay(bool enable);
   void setSwitchDelay(int delay);
 
-  void toggleLockToScreen(bool disabled);
+  void toggleDefaultLockToComputerState(bool state);
+  void toggleLockToComputer(bool disabled);
   void toggleWin32Foreground(bool enabled);
 
   void toggleClipboard(bool enabled);
@@ -71,37 +68,56 @@ protected:
   void toggleRelativeMouseMoves(bool enabled);
   void toggleProtocol();
 
-  void setSwitchCornerSize(int size);
-  void toggleCornerBottomLeft(bool enable);
-  void toggleCornerTopLeft(bool enable);
-  void toggleCornerBottomRight(bool enable);
-  void toggleCornerTopRight(bool enable);
-
   void toggleExternalConfig(bool enable = false);
   bool browseConfigFile();
 
   ServerConfig &serverConfig()
   {
-    return m_ServerConfig;
+    return m_serverConfig;
   }
   void setOriginalServerConfig(const ServerConfig &s)
   {
-    m_OriginalServerConfig = s;
+    m_originalServerConfig = s;
   }
-  ScreenSetupModel &model()
+  ComputerSetupModel &model()
   {
-    return m_ScreenSetupModel;
+    return m_computerSetupModel;
   }
 
 private:
+  void save();
+  void cancel();
+  void loadFromConfig();
+  void resetFromSettings();
+  void refreshControls();
+  void initConnections() const;
+  void updateControls() const;
+  void restoreFromDefaults();
+  void setServerConfig();
+  bool isGeneralConfigModified() const;
+  bool isGeneralConfigDefault() const;
+  void setButtonBoxEnabledButtons() const;
   std::unique_ptr<Ui::ServerConfigDialog> ui;
-  ServerConfig &m_OriginalServerConfig;
-  ServerConfig m_ServerConfig;
-  bool m_OriginalServerConfigIsExternal;
-  QString m_OriginalServerConfigUsesExternalFile;
-  ScreenSetupModel m_ScreenSetupModel;
-  QString m_Message = "";
-
-private Q_SLOTS:
-  void onChange();
+  QString m_message = "";
+  int m_columns;
+  int m_rows;
+  ServerConfig &m_originalServerConfig;
+  NetworkProtocol m_protocol;
+  bool m_enableClipboard;
+  bool m_enableHeartbeat;
+  int m_heartbeatRate;
+  int m_switchDelay;
+  int m_switchDoubleTap;
+  uint m_clipboardSize;
+  bool m_relativeMouseMoves;
+  bool m_enableSwitchDelay;
+  bool m_enableSwitchDoubleTap;
+  bool m_originalServerConfigIsExternal;
+  bool m_win32keepForeground;
+  bool m_disableLockToComputer;
+  bool m_defaultLockToComputerState;
+  QString m_originalServerConfigUsesExternalFile;
+  ServerConfig m_serverConfig;
+  ComputerSetupModel m_computerSetupModel;
+  SettingsDialogButtonBox *m_buttonBox = nullptr;
 };

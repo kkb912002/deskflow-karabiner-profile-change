@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2004 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -8,7 +8,7 @@
 #include "net/SocketMultiplexer.h"
 
 #include "arch/Arch.h"
-#include "arch/XArch.h"
+#include "arch/ArchException.h"
 #include "base/Log.h"
 #include "base/TMethodJob.h"
 #include "mt/CondVar.h"
@@ -80,7 +80,7 @@ void SocketMultiplexer::addSocket(ISocket *socket, ISocketMultiplexerJob *job)
     // serviceThread().
     JobCursor j = m_socketJobs.insert(m_socketJobs.end(), job);
     m_update = true;
-    m_socketJobMap.insert(std::make_pair(socket, j));
+    m_socketJobMap.try_emplace(socket, j);
   } else {
     if (JobCursor j = i->second; *j != job) {
       delete *j;
@@ -119,7 +119,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
   unlockJobList();
 }
 
-[[noreturn]] void SocketMultiplexer::serviceThread(void *)
+[[noreturn]] void SocketMultiplexer::serviceThread(const void *)
 {
   std::vector<IArchNetwork::PollEntry> pfds;
   IArchNetwork::PollEntry pfd;
@@ -173,8 +173,8 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
       } else {
         status = 0;
       }
-    } catch (XArchNetwork &e) {
-      LOG((CLOG_WARN "error in socket multiplexer: %s", e.what()));
+    } catch (ArchNetworkException &e) {
+      LOG_WARN("error in socket multiplexer: %s", e.what());
       status = 0;
     }
 

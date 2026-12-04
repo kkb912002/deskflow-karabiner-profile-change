@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2022, 2025 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2022, 2025 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2003 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -13,6 +13,7 @@
 #include "common/Constants.h"
 #include "platform/MSWindowsDesks.h"
 #include "platform/MSWindowsHandle.h"
+#include "platform/MSWindowsHook.h"
 
 // extended mouse buttons
 #if !defined(VK_XBUTTON1)
@@ -191,7 +192,7 @@ const KeyID MSWindowsKeyState::s_virtualKey[] = {
     /* 0x0a2 */ {kKeyControl_L},        // VK_LCONTROL
     /* 0x0a3 */ {kKeyControl_R},        // VK_RCONTROL
     /* 0x0a4 */ {kKeyAlt_L},            // VK_LMENU
-    /* 0x0a5 */ {kKeyAlt_R},            // VK_RMENU
+    /* 0x0a5 */ {kKeyAltGr},            // VK_RMENU
     /* 0x0a6 */ {kKeyNone},             // VK_BROWSER_BACK
     /* 0x0a7 */ {kKeyNone},             // VK_BROWSER_FORWARD
     /* 0x0a8 */ {kKeyNone},             // VK_BROWSER_REFRESH
@@ -448,7 +449,7 @@ const KeyID MSWindowsKeyState::s_virtualKey[] = {
     /* 0x1a2 */ {kKeyControl_L},    // VK_LCONTROL
     /* 0x1a3 */ {kKeyControl_R},    // VK_RCONTROL
     /* 0x1a4 */ {kKeyAlt_L},        // VK_LMENU
-    /* 0x1a5 */ {kKeyAlt_R},        // VK_RMENU
+    /* 0x1a5 */ {kKeyAltGr},        // VK_RMENU
     /* 0x1a6 */ {kKeyWWWBack},      // VK_BROWSER_BACK
     /* 0x1a7 */ {kKeyWWWForward},   // VK_BROWSER_FORWARD
     /* 0x1a8 */ {kKeyWWWRefresh},   // VK_BROWSER_REFRESH
@@ -599,7 +600,7 @@ MSWindowsKeyState::~MSWindowsKeyState()
 void MSWindowsKeyState::init()
 {
   // look up symbol that's available on winNT family but not win95
-  HMODULE userModule = GetModuleHandle("user32.dll");
+  HMODULE userModule = GetModuleHandle(L"user32.dll");
   m_ToUnicodeEx = (ToUnicodeEx_t)GetProcAddress(userModule, "ToUnicodeEx");
 }
 
@@ -766,7 +767,7 @@ bool MSWindowsKeyState::fakeCtrlAltDel()
 {
   // The daemon creates this event with default permissions, which means this process must be
   // elevated to be able to open it. If not elevated, an access denied error will be returned.
-  MSWindowsHandle sendSasEvent(OpenEvent(EVENT_MODIFY_STATE, FALSE, kSendSasEventName));
+  MSWindowsHandle sendSasEvent(OpenEvent(EVENT_MODIFY_STATE, FALSE, LPCWSTR(kSendSasEventName)));
   if (!sendSasEvent.get()) {
     LOG_ERR(
         "couldn't open SAS event, unable to simulate ctrl+alt+del, error: %s",
@@ -834,7 +835,7 @@ int32_t MSWindowsKeyState::pollActiveGroup() const
   // get group
   GroupMap::const_iterator i = m_groupMap.find(hkl);
   if (i == m_groupMap.end()) {
-    LOG((CLOG_DEBUG1 "can't find keyboard layout %08x", hkl));
+    LOG_VERBOSE("can't find keyboard layout %08x", hkl);
     return 0;
   }
 
@@ -844,9 +845,10 @@ int32_t MSWindowsKeyState::pollActiveGroup() const
 void MSWindowsKeyState::pollPressedKeys(KeyButtonSet &pressedKeys) const
 {
   BYTE keyState[256];
-  if (!GetKeyboardState(keyState)) {
-    LOG((CLOG_WARN "keyboard state is unexpected"));
-    LOG((CLOG_DEBUG "function 'GetKeyboardState' returned false on 'pollPressedKeys'"));
+  // The caller's GetKeyboardState queue can lag the low-level hook during a computer switch.
+  if (!MSWindowsHook::getPhysicalKeyState(keyState) && !GetKeyboardState(keyState)) {
+    LOG_WARN("keyboard state is unexpected");
+    LOG_DEBUG("function 'GetKeyboardState' returned false on 'pollPressedKeys'");
     return;
   }
   for (KeyButton i = 1; i < 256; ++i) {
@@ -1075,7 +1077,7 @@ void MSWindowsKeyState::getKeyMap(deskflow::KeyMap &keyMap)
           static const Modifier modifiers[] = {
               {VK_SHIFT, VK_SHIFT, 0x80u, KeyModifierShift},
               {VK_CAPITAL, VK_CAPITAL, 0x01u, KeyModifierCapsLock},
-              {VK_CONTROL, VK_MENU, 0x80u, KeyModifierControl | KeyModifierAlt}
+              {VK_CONTROL, VK_MENU, 0x80u, KeyModifierAltGr}
           };
           static const size_t s_numModifiers = sizeof(modifiers) / sizeof(modifiers[0]);
           static const size_t s_numCombinations = 1 << s_numModifiers;
@@ -1163,16 +1165,16 @@ void MSWindowsKeyState::getKeyMap(deskflow::KeyMap &keyMap)
 void MSWindowsKeyState::fakeKey(const Keystroke &keystroke)
 {
   switch (keystroke.m_type) {
-  case Keystroke::kButton: {
+  case Keystroke::KeyType::Button: {
     LOG(
-        (CLOG_DEBUG1 "  %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
+        (CLOG_VERBOSE "  %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
          keystroke.m_data.m_button.m_press ? "down" : "up")
     );
     KeyButton scanCode = keystroke.m_data.m_button.m_button;
 
     // windows doesn't send key ups for key repeats
     if (keystroke.m_data.m_button.m_repeat && !keystroke.m_data.m_button.m_press) {
-      LOG((CLOG_DEBUG1 "  discard key repeat release"));
+      LOG_VERBOSE("  discard key repeat release");
       break;
     }
 
@@ -1201,16 +1203,16 @@ void MSWindowsKeyState::fakeKey(const Keystroke &keystroke)
     break;
   }
 
-  case Keystroke::kGroup:
+  case Keystroke::KeyType::Group:
     // we don't restore the group.  we'd like to but we can't be
     // sure the restoring group change will be processed after the
     // key events.
     if (!keystroke.m_data.m_group.m_restore) {
       if (keystroke.m_data.m_group.m_absolute) {
-        LOG((CLOG_DEBUG1 "  group %d", keystroke.m_data.m_group.m_group));
+        LOG_VERBOSE("  group %d", keystroke.m_data.m_group.m_group);
         setWindowGroup(keystroke.m_data.m_group.m_group);
       } else {
-        LOG((CLOG_DEBUG1 "  group %+d", keystroke.m_data.m_group.m_group));
+        LOG_VERBOSE("  group %+d", keystroke.m_data.m_group.m_group);
         setWindowGroup(getEffectiveGroup(pollActiveGroup(), keystroke.m_data.m_group.m_group));
       }
     }
@@ -1232,13 +1234,13 @@ bool MSWindowsKeyState::getGroups(GroupList &groups) const
   // get keyboard layouts
   uint32_t newNumLayouts = GetKeyboardLayoutList(0, nullptr);
   if (newNumLayouts == 0) {
-    LOG((CLOG_DEBUG1 "can't get keyboard layouts"));
+    LOG_VERBOSE("can't get keyboard layouts");
     return false;
   }
   HKL *newLayouts = new HKL[newNumLayouts];
   newNumLayouts = GetKeyboardLayoutList(newNumLayouts, newLayouts);
   if (newNumLayouts == 0) {
-    LOG((CLOG_DEBUG1 "can't get keyboard layouts"));
+    LOG_VERBOSE("can't get keyboard layouts");
     delete[] newLayouts;
     return false;
   }
@@ -1258,7 +1260,7 @@ void MSWindowsKeyState::setWindowGroup(int32_t group)
   // character set.
 
   if (!PostMessage(targetWindow, WM_INPUTLANGCHANGEREQUEST, sysCharSet ? 1 : 0, (LPARAM)m_groups[group])) {
-    LOG((CLOG_WARN "failed to post change language message"));
+    LOG_WARN("failed to post change language message");
   }
 
   // XXX -- use a short delay to let the target window process the message
@@ -1276,6 +1278,11 @@ KeyID MSWindowsKeyState::getKeyID(UINT virtualKey, KeyButton button) const
   // But they have different X11 keysym. So we should distinguish them.
   if ((LOWORD(m_keyLayout) & 0xffffu) == 0x0412u) { // 0x0412 : Korean Locale ID
     if (virtualKey == VK_HANGUL || virtualKey == VK_HANJA) {
+      const auto hangulSpace = 0x0039u;
+      if (button == hangulSpace) {
+        return VK_SPACE;
+      }
+
       // If shift-space is used to change the input mode,
       // the extented bit is not set. So add it to get right key id.
       button |= 0x100u;

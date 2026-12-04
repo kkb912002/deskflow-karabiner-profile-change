@@ -1,16 +1,18 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
 
 #include "arch/win32/ArchNetworkWinsock.h"
 #include "arch/Arch.h"
+#include "arch/ArchException.h"
 #include "arch/IArchMultithread.h"
-#include "arch/XArch.h"
 #include "arch/win32/ArchMultithreadWindows.h"
 #include "arch/win32/XArchWindows.h"
+#include "base/Log.h"
 
 #include <malloc.h>
 
@@ -65,7 +67,7 @@ static FARPROC netGetProcAddress(HMODULE module, LPCSTR name)
 {
   FARPROC func = ::GetProcAddress(module, name);
   if (!func) {
-    throw XArchNetworkSupport("");
+    throw ArchNetworkSupportException("");
   }
   return func;
 }
@@ -100,7 +102,7 @@ ArchNetworkWinsock::~ArchNetworkWinsock()
 
 void ArchNetworkWinsock::init()
 {
-  static const char *s_library[] = {"ws2_32.dll"};
+  static const wchar_t *s_library[] = {L"ws2_32.dll"};
 
   assert(WSACleanup_winsock == nullptr);
   assert(s_networkModule == nullptr);
@@ -110,19 +112,19 @@ void ArchNetworkWinsock::init()
     try {
       initModule((HMODULE)::LoadLibrary(s_library[i]));
       return;
-    } catch (XArchNetwork &) {
+    } catch (ArchNetworkException &) {
       // ignore
     }
   }
 
   // can't initialize any library
-  throw XArchNetworkSupport("Cannot load winsock library");
+  throw ArchNetworkSupportException("Cannot load winsock library");
 }
 
 void ArchNetworkWinsock::initModule(HMODULE module)
 {
   if (module == nullptr) {
-    throw XArchNetworkSupport("");
+    throw ArchNetworkSupportException("");
   }
 
   // get startup function address
@@ -134,7 +136,7 @@ void ArchNetworkWinsock::initModule(HMODULE module)
   WSADATA data;
   int err = startup(version, &data);
   if (data.wVersion != version) {
-    throw XArchNetworkSupport(winsockErrorToString(err));
+    throw ArchNetworkSupportException(windowsErrorToString(err));
   }
   if (err != 0) {
     // some other initialization error
@@ -284,7 +286,7 @@ void ArchNetworkWinsock::bindSocket(ArchSocket s, ArchNetAddress addr)
   assert(s != nullptr);
   assert(addr != nullptr);
 
-  if (bind_winsock(s->m_socket, TYPED_ADDR(struct sockaddr, addr), addr->m_len) == SOCKET_ERROR) {
+  if (bind_winsock(s->m_socket, TYPED_ADDR(struct sockaddr, addr), addr->m_len) != ERROR_SUCCESS) {
     throwError(getsockerror_winsock());
   }
 }
@@ -294,7 +296,7 @@ void ArchNetworkWinsock::listenOnSocket(ArchSocket s)
   assert(s != nullptr);
 
   // hardcoding backlog
-  if (listen_winsock(s->m_socket, 3) == SOCKET_ERROR) {
+  if (listen_winsock(s->m_socket, 3) != ERROR_SUCCESS) {
     throwError(getsockerror_winsock());
   }
 }
@@ -556,6 +558,12 @@ size_t ArchNetworkWinsock::writeSocket(ArchSocket s, const void *buf, size_t len
   return static_cast<size_t>(n);
 }
 
+void ArchNetworkWinsock::resetPollWriteOnSocket(ArchSocket s)
+{
+  assert(s != nullptr);
+  s->m_pollWrite = true;
+}
+
 void ArchNetworkWinsock::throwErrorOnSocket(ArchSocket s)
 {
   assert(s != nullptr);
@@ -604,36 +612,21 @@ bool ArchNetworkWinsock::setNoDelayOnSocket(ArchSocket s, bool noDelay)
   return (oflag != 0);
 }
 
-bool ArchNetworkWinsock::setReuseAddrOnSocket(ArchSocket s, bool reuse)
+void ArchNetworkWinsock::setKeepAliveOnSocket(ArchSocket s, bool keepAlive)
 {
-  assert(s != nullptr);
-
-  // get old state
-  BOOL oflag;
-  int size = sizeof(oflag);
-  if (getsockopt_winsock(s->m_socket, SOL_SOCKET, SO_REUSEADDR, &oflag, &size) == SOCKET_ERROR) {
+  if (!s) {
+    throwError(WSAEINVAL);
+  }
+  int opt = keepAlive;
+  if (setsockopt_winsock(s->m_socket, SOL_SOCKET, SO_KEEPALIVE, &opt, sizeof(opt)) == SOCKET_ERROR) {
     throwError(getsockerror_winsock());
   }
-
-  // set new state
-  BOOL flag = reuse ? 1 : 0;
-  size = sizeof(flag);
-  if (setsockopt_winsock(s->m_socket, SOL_SOCKET, SO_REUSEADDR, &flag, size) == SOCKET_ERROR) {
-    throwError(getsockerror_winsock());
-  }
-
-  return (oflag != 0);
 }
 
-std::string ArchNetworkWinsock::getHostName()
+bool ArchNetworkWinsock::setReuseAddrOnSocket(ArchSocket s, bool reuse)
 {
-  char name[256];
-  if (gethostname_winsock(name, sizeof(name)) == -1) {
-    name[0] = '\0';
-  } else {
-    name[sizeof(name) - 1] = '\0';
-  }
-  return name;
+  LOG_ERR("socket re-use not supported on windows");
+  return false;
 }
 
 ArchNetAddress ArchNetworkWinsock::newAnyAddr(AddressFamily family)
@@ -844,12 +837,12 @@ bool ArchNetworkWinsock::isEqualAddr(ArchNetAddress a, ArchNetAddress b)
 {
   switch (err) {
   case WSAEACCES:
-    throw XArchNetworkAccess(winsockErrorToString(err));
+    throw ArchNetworkAccessException(windowsErrorToString(err));
 
   case WSAEMFILE:
   case WSAENOBUFS:
   case WSAENETDOWN:
-    throw XArchNetworkResource(winsockErrorToString(err));
+    throw ArchNetworkResourceException(windowsErrorToString(err));
 
   case WSAEPROTOTYPE:
   case WSAEPROTONOSUPPORT:
@@ -863,50 +856,50 @@ bool ArchNetworkWinsock::isEqualAddr(ArchNetAddress a, ArchNetAddress b)
   case WSANOTINITIALISED:
   case WSAVERNOTSUPPORTED:
   case WSASYSNOTREADY:
-    throw XArchNetworkSupport(winsockErrorToString(err));
+    throw ArchNetworkSupportException(windowsErrorToString(err));
 
   case WSAEADDRNOTAVAIL:
-    throw XArchNetworkNoAddress(winsockErrorToString(err));
+    throw ArchNetworkNoAddressException(windowsErrorToString(err));
 
   case WSAEADDRINUSE:
-    throw XArchNetworkAddressInUse(winsockErrorToString(err));
+    throw ArchNetworkAddressInUseException(windowsErrorToString(err));
 
   case WSAEHOSTUNREACH:
   case WSAENETUNREACH:
-    throw XArchNetworkNoRoute(winsockErrorToString(err));
+    throw ArchNetworkNoRouteException(windowsErrorToString(err));
 
   case WSAENOTCONN:
-    throw XArchNetworkNotConnected(winsockErrorToString(err));
+    throw ArchNetworkNotConnectedException(windowsErrorToString(err));
 
   case WSAEDISCON:
-    throw XArchNetworkShutdown(winsockErrorToString(err));
+    throw ArchNetworkShutdownException(windowsErrorToString(err));
 
   case WSAENETRESET:
   case WSAECONNABORTED:
   case WSAECONNRESET:
-    throw XArchNetworkDisconnected(winsockErrorToString(err));
+    throw ArchNetworkDisconnectedException(windowsErrorToString(err));
 
   case WSAECONNREFUSED:
-    throw XArchNetworkConnectionRefused(winsockErrorToString(err));
+    throw ArchNetworkConnectionRefusedException(windowsErrorToString(err));
 
   case WSAEHOSTDOWN:
   case WSAETIMEDOUT:
-    throw XArchNetworkTimedOut(winsockErrorToString(err));
+    throw ArchNetworkTimedOutException(windowsErrorToString(err));
 
   case WSAHOST_NOT_FOUND:
-    throw XArchNetworkNameUnknown(winsockErrorToString(err));
+    throw ArchNetworkNameUnknownException(windowsErrorToString(err));
 
   case WSANO_DATA:
-    throw XArchNetworkNameNoAddress(winsockErrorToString(err));
+    throw ArchNetworkNameNoAddressException(windowsErrorToString(err));
 
   case WSANO_RECOVERY:
-    throw XArchNetworkNameFailure(winsockErrorToString(err));
+    throw ArchNetworkNameFailureException(windowsErrorToString(err));
 
   case WSATRY_AGAIN:
-    throw XArchNetworkNameUnavailable(winsockErrorToString(err));
+    throw ArchNetworkNameUnavailableException(windowsErrorToString(err));
 
   default:
-    throw XArchNetwork(winsockErrorToString(err));
+    throw ArchNetworkException(windowsErrorToString(err));
   }
 }
 
@@ -914,18 +907,18 @@ bool ArchNetworkWinsock::isEqualAddr(ArchNetAddress a, ArchNetAddress b)
 {
   switch (err) {
   case WSAHOST_NOT_FOUND:
-    throw XArchNetworkNameUnknown(winsockErrorToString(err));
+    throw ArchNetworkNameUnknownException(windowsErrorToString(err));
 
   case WSANO_DATA:
-    throw XArchNetworkNameNoAddress(winsockErrorToString(err));
+    throw ArchNetworkNameNoAddressException(windowsErrorToString(err));
 
   case WSANO_RECOVERY:
-    throw XArchNetworkNameFailure(winsockErrorToString(err));
+    throw ArchNetworkNameFailureException(windowsErrorToString(err));
 
   case WSATRY_AGAIN:
-    throw XArchNetworkNameUnavailable(winsockErrorToString(err));
+    throw ArchNetworkNameUnavailableException(windowsErrorToString(err));
 
   default:
-    throw XArchNetworkName(winsockErrorToString(err));
+    throw ArchNetworkNameException(windowsErrorToString(err));
   }
 }

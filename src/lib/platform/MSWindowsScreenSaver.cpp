@@ -1,6 +1,6 @@
 /*
  * Deskflow -- mouse and keyboard sharing utility
- * SPDX-FileCopyrightText: (C) 2012 - 2016 Symless Ltd.
+ * SPDX-FileCopyrightText: (C) 2012 - 2016 Synergy App Ltd
  * SPDX-FileCopyrightText: (C) 2002 Chris Schoeneman
  * SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
  */
@@ -12,7 +12,7 @@
 #include "base/Log.h"
 #include "base/TMethodJob.h"
 #include "mt/Thread.h"
-#include "platform/MSWindowsScreen.h"
+#include "platform/MSWindowsComputer.h"
 
 #include <malloc.h>
 #include <tchar.h>
@@ -21,9 +21,9 @@
 #define SPI_GETSCREENSAVERRUNNING 114
 #endif
 
-static const TCHAR *g_isSecureNT = "ScreenSaverIsSecure";
-static const TCHAR *g_isSecure9x = "ScreenSaveUsePassword";
-static const TCHAR *const g_pathScreenSaverIsSecure[] = {"Control Panel", "Desktop", nullptr};
+static const TCHAR *g_isSecureNT = L"ScreenSaverIsSecure";
+static const TCHAR *g_isSecure9x = L"ScreenSaveUsePassword";
+static const TCHAR *const g_pathScreenSaverIsSecure[] = {L"Control Panel", L"Desktop", nullptr};
 
 //
 // MSWindowsScreenSaver
@@ -71,7 +71,7 @@ bool MSWindowsScreenSaver::checkStarted(UINT msg, WPARAM wParam, LPARAM lParam)
   // we first check that the screen saver is indeed active
   // before watching for it to stop.
   if (!isActive()) {
-    LOG((CLOG_DEBUG2 "can't open screen saver desktop"));
+    LOG_VERBOSE("can't open screen saver desktop");
     return false;
   }
 
@@ -121,7 +121,7 @@ void MSWindowsScreenSaver::deactivate()
   bool killed = false;
 
   // NT runs screen saver in another desktop
-  HDESK desktop = OpenDesktop("Screen-saver", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+  HDESK desktop = OpenDesktop(L"Screen-saver", 0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
   if (desktop != nullptr) {
     EnumDesktopWindows(desktop, &MSWindowsScreenSaver::killScreenSaverFunc, reinterpret_cast<LPARAM>(&killed));
     CloseDesktop(desktop);
@@ -130,10 +130,10 @@ void MSWindowsScreenSaver::deactivate()
   // if above failed or wasn't tried, try the windows 95 way
   if (!killed) {
     // find screen saver window and close it
-    HWND hwnd = FindWindow("WindowsScreenSaverClass", nullptr);
+    HWND hwnd = FindWindow(L"WindowsScreenSaverClass", nullptr);
     if (hwnd == nullptr) {
       // win2k may use a different class
-      hwnd = FindWindow("Default Screen Saver", nullptr);
+      hwnd = FindWindow(L"Default Screen Saver", nullptr);
     }
     if (hwnd != nullptr) {
       PostMessage(hwnd, WM_CLOSE, 0, 0);
@@ -157,7 +157,7 @@ BOOL CALLBACK MSWindowsScreenSaver::killScreenSaverFunc(HWND hwnd, LPARAM arg)
 {
   if (IsWindowVisible(hwnd)) {
     HINSTANCE instance = (HINSTANCE)GetWindowLongPtr(hwnd, GWLP_HINSTANCE);
-    if (instance != MSWindowsScreen::getWindowInstance()) {
+    if (instance != MSWindowsComputer::getWindowInstance()) {
       PostMessage(hwnd, WM_CLOSE, 0, 0);
       *reinterpret_cast<bool *>(arg) = true;
     }
@@ -171,7 +171,7 @@ void MSWindowsScreenSaver::watchDesktop()
   unwatchProcess();
 
   // watch desktop in another thread
-  LOG((CLOG_DEBUG "watching screen saver desktop"));
+  LOG_DEBUG("watching screen saver desktop");
   m_active = true;
   m_watch = new Thread(new TMethodJob<MSWindowsScreenSaver>(this, &MSWindowsScreenSaver::watchDesktopThread));
 }
@@ -183,7 +183,7 @@ void MSWindowsScreenSaver::watchProcess(HANDLE process)
 
   // watch new process in another thread
   if (process != nullptr) {
-    LOG((CLOG_DEBUG "watching screen saver process"));
+    LOG_DEBUG("watching screen saver process");
     m_process = process;
     m_active = true;
     m_watch = new Thread(new TMethodJob<MSWindowsScreenSaver>(this, &MSWindowsScreenSaver::watchProcessThread));
@@ -193,7 +193,7 @@ void MSWindowsScreenSaver::watchProcess(HANDLE process)
 void MSWindowsScreenSaver::unwatchProcess()
 {
   if (m_watch != nullptr) {
-    LOG((CLOG_DEBUG "stopped watching screen saver process/desktop"));
+    LOG_DEBUG("stopped watching screen saver process/desktop");
     m_watch->cancel();
     m_watch->wait();
     delete m_watch;
@@ -206,7 +206,7 @@ void MSWindowsScreenSaver::unwatchProcess()
   }
 }
 
-void MSWindowsScreenSaver::watchDesktopThread(void *)
+void MSWindowsScreenSaver::watchDesktopThread(const void *)
 {
   DWORD reserved = 0;
   TCHAR *name = nullptr;
@@ -228,13 +228,13 @@ void MSWindowsScreenSaver::watchDesktopThread(void *)
   }
 }
 
-void MSWindowsScreenSaver::watchProcessThread(void *)
+void MSWindowsScreenSaver::watchProcessThread(const void *)
 {
   for (;;) {
     Thread::testCancel();
     if (WaitForSingleObject(m_process, 50) == WAIT_OBJECT_0) {
       // process terminated
-      LOG((CLOG_DEBUG "screen saver died"));
+      LOG_DEBUG("screen saver died");
 
       // send screen saver deactivation message
       m_active = false;
@@ -284,9 +284,9 @@ bool MSWindowsScreenSaver::isSecure(bool *wasSecureFlagAnInt) const
   }
 
   case ArchMiscWindows::kSTRING: {
-    std::string value = ArchMiscWindows::readValueString(hkey, g_isSecureNT);
+    std::wstring value = ArchMiscWindows::readValueString(hkey, g_isSecureNT);
     *wasSecureFlagAnInt = false;
-    result = (value != "0");
+    result = (value != L"0");
     break;
   }
   }
